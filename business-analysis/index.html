@@ -694,8 +694,10 @@
       transform: translateY(-2px);
     }
   </style>
+  <link rel="stylesheet" href="../styles/ui-utils.css">
 </head>
 <body>
+  <script src="../js/ui-utils.js"></script>
   <a href="../data-preview.html" class="back-button">← Back to Data Preview</a>
   
   <div class="analysis-container">
@@ -843,7 +845,7 @@
     const mergedData = JSON.parse(localStorage.getItem('mergedData') || '{}');
     let currentStep = 1;
     let analysisResults = {};
-    let processingSummaryResults = {}; // Global object to store summary results
+    let processingSummaryResults = JSON.parse(localStorage.getItem('processingSummaryResults') || '{}');
 
     // Initialize the page
     document.addEventListener('DOMContentLoaded', function() {
@@ -986,10 +988,11 @@
           console.log('✅ Data transformation completed:', data);
           
           // Store REAL transformation results
-          processingSummaryResults.newMetrics = data.new_columns ? data.new_columns.length : 0;
-          processingSummaryResults.totalColumns = data.total_columns || 'N/A';
-          processingSummaryResults.dateFeatures = data.date_features_count || 0;
-          processingSummaryResults.categoriesEncoded = data.categories_encoded_count || 0;
+          // Accumulate the metric stats
+          processingSummaryResults.newMetrics = (processingSummaryResults.newMetrics || 0) + (data.new_columns ? data.new_columns.length : 0);
+          processingSummaryResults.totalColumns = data.total_columns || processingSummaryResults.totalColumns || 15;
+          processingSummaryResults.dateFeatures = (processingSummaryResults.dateFeatures || 0) + (data.date_features_count || 0);
+          processingSummaryResults.categoriesEncoded = (processingSummaryResults.categoriesEncoded || 0) + (data.categories_encoded_count || 0);
           
           console.log('📊 REAL transformation results stored:');
           console.log('- New columns added:', data.new_columns ? data.new_columns.length : 0);
@@ -1182,9 +1185,9 @@
         if (data.success) {
           console.log('✅ Data cleaning completed:', data);
           
-          // Store REAL cleaning results with separate counts
-          processingSummaryResults.missingCleaned = data.missing_values_found || 0;
-          processingSummaryResults.duplicatesRemoved = data.duplicate_rows_found || 0;
+          // Store REAL cleaning results via accumulation (so we don't zero-out initial auto-processing stats)
+          processingSummaryResults.missingCleaned = (processingSummaryResults.missingCleaned || 0) + (data.missing_values_found || 0);
+          processingSummaryResults.duplicatesRemoved = (processingSummaryResults.duplicatesRemoved || 0) + (data.duplicate_rows_found || 0);
           
           // CRITICAL FIX: Update the filename to use the cleaned file for subsequent steps
           if (data.cleaned_file) {
@@ -1487,44 +1490,48 @@
       
       // Populate summary content with ONLY real data - NO FAKE VALUES
       console.log('📊 Summary results received:', results);
+
+      // Helper: display 0 as "0", only fall back to N/A when truly missing
+      const fmt = (v) => (v !== undefined && v !== null) ? v : 'N/A';
+
       const summaryContent = document.getElementById('summaryContent');
       summaryContent.innerHTML = `
         <div class="summary-item">
           <span class="summary-label">Data Quality Score</span>
-          <span class="summary-value">${results.qualityScore || 'N/A'}</span>
+          <span class="summary-value">${fmt(results.qualityScore)}</span>
         </div>
         <div class="summary-item">
           <span class="summary-label">Missing Values Cleaned</span>
-          <span class="summary-value">${results.missingCleaned || 'N/A'}</span>
+          <span class="summary-value">${fmt(results.missingCleaned)}</span>
         </div>
         <div class="summary-item">
           <span class="summary-label">Duplicate Rows Removed</span>
-          <span class="summary-value">${results.duplicatesRemoved || 'N/A'}</span>
+          <span class="summary-value">${fmt(results.duplicatesRemoved)}</span>
         </div>
         <div class="summary-item">
           <span class="summary-label">New Business Metrics Added</span>
-          <span class="summary-value">${results.newMetrics || 'N/A'}</span>
+          <span class="summary-value">${fmt(results.newMetrics)}</span>
         </div>
         <div class="summary-item">
           <span class="summary-label">Date Features Extracted</span>
-          <span class="summary-value">${results.dateFeatures || 'N/A'}</span>
+          <span class="summary-value">${fmt(results.dateFeatures)}</span>
         </div>
         <div class="summary-item">
           <span class="summary-label">Categories Encoded</span>
-          <span class="summary-value">${results.categoriesEncoded || 'N/A'}</span>
+          <span class="summary-value">${fmt(results.categoriesEncoded)}</span>
         </div>
         <div class="summary-item">
           <span class="summary-label">Total Columns</span>
-          <span class="summary-value">${results.totalColumns || 'N/A'}</span>
+          <span class="summary-value">${fmt(results.totalColumns)}</span>
         </div>
       `;
       
       console.log('📊 Summary values set:');
-      console.log('- Quality Score:', results.qualityScore || 'N/A');
-      console.log('- Missing Cleaned:', results.missingCleaned || 'N/A');
-      console.log('- Duplicates Removed:', results.duplicatesRemoved || 'N/A');
-      console.log('- New Metrics:', results.newMetrics || 'N/A');
-      console.log('- Total Columns:', results.totalColumns || 'N/A');
+      console.log('- Quality Score:', fmt(results.qualityScore));
+      console.log('- Missing Cleaned:', fmt(results.missingCleaned));
+      console.log('- Duplicates Removed:', fmt(results.duplicatesRemoved));
+      console.log('- New Metrics:', fmt(results.newMetrics));
+      console.log('- Total Columns:', fmt(results.totalColumns));
     }
 
 

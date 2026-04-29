@@ -866,5 +866,109 @@ class VisualizationHandler {
     }
 }
 
+    /**
+     * Create visualization using Plotly for advanced charts
+     */
+    async createPlotlyVisualization(containerId, chartType, data, options = {}) {
+        // Check if Plotly is available
+        if (typeof Plotly === 'undefined') {
+            console.warn('Plotly.js not loaded. Loading from CDN...');
+            await this.loadPlotly();
+        }
+
+        if (typeof PlotlyVisualizationHandler === 'undefined') {
+            console.error('PlotlyVisualizationHandler not available');
+            return;
+        }
+
+        const plotlyHandler = new PlotlyVisualizationHandler();
+
+        switch (chartType) {
+            case 'heatmap':
+                plotlyHandler.createHeatmap(containerId, null, {
+                    xLabels: options.xLabels || [],
+                    yLabels: options.yLabels || [],
+                    values: options.values || [],
+                    title: options.title || 'Heatmap',
+                    colorscale: options.colorscale || 'Viridis'
+                });
+                break;
+            case '3d-scatter':
+                plotlyHandler.create3DScatter(containerId, null, {
+                    x: options.x || [],
+                    y: options.y || [],
+                    z: options.z || [],
+                    labels: options.labels || [],
+                    title: options.title || '3D Scatter Plot'
+                });
+                break;
+            case 'geographic':
+                plotlyHandler.createGeographicMap(containerId, null, {
+                    locations: options.locations || [],
+                    values: options.values || [],
+                    title: options.title || 'Geographic Map'
+                });
+                break;
+            case 'candlestick':
+                plotlyHandler.createCandlestick(containerId, null, {
+                    dates: options.dates || [],
+                    open: options.open || [],
+                    high: options.high || [],
+                    low: options.low || [],
+                    close: options.close || [],
+                    volume: options.volume || null,
+                    title: options.title || 'Candlestick Chart'
+                });
+                break;
+            case 'advanced-timeseries':
+                plotlyHandler.createAdvancedTimeSeries(containerId, null, {
+                    dates: options.dates || [],
+                    prices: options.prices || [],
+                    sma20: options.sma20 || null,
+                    sma50: options.sma50 || null,
+                    bbUpper: options.bbUpper || null,
+                    bbLower: options.bbLower || null,
+                    rsi: options.rsi || null,
+                    volume: options.volume || null,
+                    title: options.title || 'Advanced Time Series'
+                });
+                break;
+            case 'correlation-heatmap':
+                plotlyHandler.createCorrelationHeatmap(containerId, options.correlationMatrix || {}, {
+                    title: options.title || 'Correlation Matrix'
+                });
+                break;
+            case '3d-surface':
+                plotlyHandler.create3DSurface(containerId, null, {
+                    x: options.x || [],
+                    y: options.y || [],
+                    z: options.z || [],
+                    title: options.title || '3D Surface Plot'
+                });
+                break;
+            default:
+                console.warn(`Unknown Plotly chart type: ${chartType}`);
+        }
+    }
+
+    /**
+     * Load Plotly.js from CDN
+     */
+    async loadPlotly() {
+        return new Promise((resolve, reject) => {
+            if (typeof Plotly !== 'undefined') {
+                resolve();
+                return;
+            }
+
+            const script = document.createElement('script');
+            script.src = 'https://cdn.plot.ly/plotly-2.26.0.min.js';
+            script.onload = () => resolve();
+            script.onerror = () => reject(new Error('Failed to load Plotly.js'));
+            document.head.appendChild(script);
+        });
+    }
+}
+
 // Export for use in other files
 window.VisualizationHandler = VisualizationHandler;

@@ -150,8 +150,10 @@
       font-size: 12px;
     }
   </style>
+  <link rel="stylesheet" href="styles/ui-utils.css">
 </head>
 <body>
+  <script src="js/ui-utils.js"></script>
   <div class="app">
     <aside class="sidebar">
       <div class="brand">
@@ -163,7 +165,7 @@
       <nav class="nav">
         <div class="item" onclick="window.location.href='index.html'">🏠 Dashboard</div>
         <div class="item" onclick="uploadData()">⬆️ Upload Data</div>
-        <div class="item" onclick="openAnalysisPage()">📊 Analysis</div>
+
         <div class="item" onclick="openMLPage()">🤖 Machine Learning</div>
         <div class="item active">⚙️ Settings</div>
       </nav>
@@ -241,18 +243,12 @@
                 <strong>Build Date</strong>
                 <span>2025</span>
               </div>
-              <div class="app-info-item">
-                <strong>Framework</strong>
-                <span>Electron + Python Flask</span>
-              </div>
+
               <div class="app-info-item">
                 <strong>License</strong>
                 <span>MIT License</span>
               </div>
-              <div class="app-info-item">
-                <strong>Python Backend</strong>
-                <span>Port 5000</span>
-              </div>
+
               <div class="app-info-item">
                 <strong>Platform</strong>
                 <span>Windows, macOS, Linux</span>
@@ -283,19 +279,33 @@
         document.documentElement.classList.add('light');
       }
 
+      // Compact Mode
+      const isCompact = localStorage.getItem('dw-compact-mode') === 'true';
+      if (isCompact) {
+        document.documentElement.classList.add('compact');
+      }
+
       // Load compact mode toggle
-      loadToggleState('compactModeToggle', 'dw-compact-mode');
+      loadToggleState('compactModeToggle', 'dw-compact-mode', (isActive) => {
+        if (isActive) {
+          document.documentElement.classList.add('compact');
+        } else {
+          document.documentElement.classList.remove('compact');
+        }
+      });
     }
 
-    function loadToggleState(toggleId, storageKey) {
+    function loadToggleState(toggleId, storageKey, callback) {
       const toggle = document.getElementById(toggleId);
       const isActive = localStorage.getItem(storageKey) === 'true';
       if (isActive) {
         toggle.classList.add('active');
       }
       toggle.addEventListener('click', () => {
+        const newState = !toggle.classList.contains('active');
         toggle.classList.toggle('active');
-        localStorage.setItem(storageKey, toggle.classList.contains('active'));
+        localStorage.setItem(storageKey, newState);
+        if (callback) callback(newState);
       });
     }
 
@@ -311,8 +321,24 @@
 
     // Action buttons
     function clearCache() {
-      if (confirm('Are you sure you want to clear all cached data?')) {
-        alert('Cache cleared successfully!');
+      if (confirm('Are you sure you want to clear all cached data? This will remove previous analysis results and uploaded datasets from memory.')) {
+        // Clear specific application data but keep settings
+        const keysToKeep = ['dw-theme', 'dw-compact-mode'];
+        const keysToRemove = [];
+        
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (!keysToKeep.includes(key)) {
+            keysToRemove.push(key);
+          }
+        }
+        
+        keysToRemove.forEach(k => localStorage.removeItem(k));
+        
+        // Also clear memory variables if they exist in window
+        if (window.analysisResults) window.analysisResults = {};
+        
+        alert('Application cache and results cleared successfully!');
       }
     }
 

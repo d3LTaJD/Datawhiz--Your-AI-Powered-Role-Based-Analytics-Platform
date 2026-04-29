@@ -37,13 +37,33 @@ datawhiz/
 
 ## Prerequisites
 
-- Node.js 18+ (for Electron and frontend tooling)
-- Python 3.11+ (for Flask backend)
+- **Node.js 18+** (for Electron and frontend tooling) - [Download](https://nodejs.org/)
+- **Python 3.11+** (for Flask backend) - [Download](https://www.python.org/downloads/)
 - Git LFS is *not* required – build artifacts are excluded from the repository.
 
-## Setup
+## Quick Installation
 
-1. Install Python dependencies (virtual environment recommended):
+### Automated Setup (Recommended)
+
+**Windows:**
+```bash
+setup.bat
+```
+
+Or using npm:
+```bash
+npm run setup
+```
+
+This will automatically:
+- ✅ Check for Python and Node.js
+- ✅ Install Python dependencies
+- ✅ Install Node.js dependencies
+- ✅ Verify everything is ready
+
+### Manual Setup
+
+1. Install Python dependencies (using 'py' command on Windows):
    ```bash
    py -m pip install --upgrade pip
    py -m pip install -r requirements.txt
@@ -57,6 +77,40 @@ datawhiz/
 3. (Optional) Configure environment variables:
    - `FLASK_ENV=development` for debug logging
    - `PORT` to change the backend port (default 5000)
+
+## Building an Installer
+
+To create a distributable Windows installer:
+
+```bash
+npm run build:installer
+```
+
+Or:
+```powershell
+powershell -ExecutionPolicy Bypass -File build-installer.ps1
+```
+
+The installer will be created in the `dist/` folder and can be distributed to users.
+
+### 🎯 Standalone Installer (No Python Required!)
+
+The installer now includes **embedded Python** - making DataWhiz a fully standalone application:
+
+- ✅ **No Python installation required** for end users
+- ✅ **No pip installation required** - all dependencies bundled
+- ✅ **Fully offline** - works without internet after installation
+- ✅ **Professional distribution** - like Power BI or Tableau
+
+The build process automatically:
+1. Downloads and configures portable Python 3.11
+2. Installs all Python dependencies (Flask, pandas, numpy, etc.)
+3. Bundles everything into the installer
+
+📖 **For detailed portable Python setup, see [PORTABLE_PYTHON_SETUP.md](PORTABLE_PYTHON_SETUP.md)**
+
+📖 **For detailed installation instructions, see [INSTALLATION.md](INSTALLATION.md)**  
+🚀 **For quick start guide, see [QUICK_START.md](QUICK_START.md)**
 
 ## Running the App
 

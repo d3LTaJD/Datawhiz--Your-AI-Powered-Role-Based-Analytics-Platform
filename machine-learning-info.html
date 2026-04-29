@@ -84,8 +84,10 @@
       font-size: 20px;
     }
   </style>
+  <link rel="stylesheet" href="styles/ui-utils.css">
 </head>
 <body>
+  <script src="js/ui-utils.js"></script>
   <div class="app">
     <aside class="sidebar">
       <div class="brand">
@@ -97,7 +99,7 @@
       <nav class="nav">
         <div class="item" onclick="window.location.href='index.html'">🏠 Dashboard</div>
         <div class="item" onclick="uploadData()">⬆️ Upload Data</div>
-        <div class="item" onclick="openAnalysisPage()">📊 Analysis</div>
+
         <div class="item active">🤖 Machine Learning</div>
         <div class="item" onclick="window.location.href='settings.html'">⚙️ Settings</div>
       </nav>
@@ -230,18 +232,6 @@
           <div class="info-section">
             <h2>🎯 ML Applications</h2>
             
-            <div class="application-card">
-              <h4>🏥 Healthcare Predictions</h4>
-              <p><strong>Available Models:</strong></p>
-              <ul>
-                <li><strong>Readmission Risk Prediction:</strong> Predict patient readmission likelihood using Random Forest</li>
-                <li><strong>Cost Prediction:</strong> Forecast healthcare costs with Random Forest Regression</li>
-                <li><strong>Risk Level Classification:</strong> Categorize patients into risk groups</li>
-                <li><strong>Treatment Outcome Prediction:</strong> Predict success/failure of treatments using Gradient Boosting</li>
-              </ul>
-              <p><strong>Real Features Used:</strong> Age, Medical Condition, Billing Amount, Medication, Insurance Provider, Room Number</p>
-            </div>
-
             <div class="application-card">
               <h4>💼 Business Intelligence</h4>
               <p><strong>Available Models:</strong></p>

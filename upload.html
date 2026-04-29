@@ -468,8 +468,10 @@
       font-style: italic;
     }
   </style>
+  <link rel="stylesheet" href="styles/ui-utils.css">
 </head>
 <body>
+  <script src="js/ui-utils.js"></script>
   <a href="analysis.html" class="back-button">← Back to Analysis Types</a>
   
   <div class="upload-container">
@@ -798,10 +800,19 @@
         body: formData,
         signal: controller.signal
       })
-      .then(response => {
+      .then(async response => {
         clearTimeout(timeoutId);
         if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
+          // Read the error body to get the actual error message
+          try {
+            const errData = await response.json();
+            throw new Error(errData.error || `HTTP error! status: ${response.status}`);
+          } catch(parseErr) {
+            if (parseErr.message && !parseErr.message.includes('HTTP error')) {
+              throw parseErr; // re-throw the parsed error
+            }
+            throw new Error(`HTTP error! status: ${response.status}`);
+          }
         }
         return response.json();
       })
@@ -959,24 +970,30 @@
       localStorage.setItem('mergedDataFile', filename);
       
       // Get the selected analysis type
-      const analysisType = localStorage.getItem('selectedAnalysisType') || 'business';
+      const analysisType = localStorage.getItem('selectedAnalysisType');
       
-      // Close modal
-      document.querySelector('.modal').remove();
+      // Close modal if it exists
+      const modal = document.querySelector('.modal');
+      if (modal) {
+        modal.remove();
+      }
+      
+      // If no analysis type is selected, go to analysis selection page
+      if (!analysisType) {
+        window.location.href = 'analysis.html';
+        return;
+      }
       
       // Redirect to the appropriate analysis page
       switch(analysisType) {
         case 'business':
           window.location.href = 'business-analysis/index.html';
           break;
-        case 'healthcare':
-          window.location.href = 'healthcare-analysis/index.html';
-          break;
         case 'finance':
           window.location.href = 'finance-analysis/index.html';
           break;
         default:
-          window.location.href = 'business-analysis/index.html';
+          window.location.href = 'analysis.html';
       }
     }
     

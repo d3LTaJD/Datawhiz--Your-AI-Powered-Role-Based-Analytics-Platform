@@ -117,6 +117,20 @@ def business_clean_data():
                     except:
                         pass
         
+        # ── NEW: Remove return / cancellation transactions ───────────────────
+        # Rows with negative quantity are refunds/returns and skew every metric.
+        # We remove them from the cleaned dataset so downstream analysis is clean.
+        qty_col_candidates = [c for c in df.columns
+                              if any(k in c.lower() for k in ['quantity', 'qty', 'units', 'count'])]
+        if qty_col_candidates:
+            qty_col = qty_col_candidates[0]
+            neg_mask = pd.to_numeric(df[qty_col], errors='coerce') < 0
+            neg_count = int(neg_mask.sum())
+            if neg_count > 0:
+                df = df[~neg_mask].copy()
+                print(f"[INFO] Removed {neg_count} return/cancellation rows (negative {qty_col})")
+        # ─────────────────────────────────────────────────────────────────────
+        
         # Save cleaned data
         # Use timestamp-based filename to avoid extremely long filenames on Windows
         timestamp = int(time.time())
@@ -181,90 +195,46 @@ def business_transform_data():
             print(f"[INFO] Available columns: {list(df.columns)}")
             print(f"[INFO] Data types: {df.dtypes.to_dict()}")
             
-            # ULTRA ROBUST column detection - try multiple strategies
-            def find_numeric_columns():
-                """Find all numeric columns that could be prices, quantities, costs"""
-                numeric_cols = df.select_dtypes(include=['int64', 'float64', 'int32', 'float32']).columns.tolist()
-                print(f"[INFO] Numeric columns: {numeric_cols}")
-                return numeric_cols
+            def smart_detect_price_columns(cols):
+                price_indicators = ['price', 'amount', 'sales', 'revenue', 'cost']
+                avoid_indicators = ['qty', 'quantity', 'id', 'no', 'code', 'date', 'num']
+                
+                # First pass: exact matches or high confidence (contains price indicator, NO avoid indicator)
+                confidence_cols = [c for c in cols if any(ind in c.lower() for ind in price_indicators) and not any(av in c.lower() for av in avoid_indicators)]
+                if confidence_cols: return confidence_cols
+                return []
             
-            def find_text_columns():
-                """Find all text columns that could be customers, products, categories"""
-                text_cols = df.select_dtypes(include=['object', 'string']).columns.tolist()
-                print(f"[INFO] Text columns: {text_cols}")
-                return text_cols
+            def smart_detect_quantity_columns(cols):
+                qty_indicators = ['qty', 'quantity', 'count', 'units']
+                avoid_indicators = ['price', 'id', 'no', 'code', 'date']
+                
+                confidence_cols = [c for c in cols if any(ind in c.lower() for ind in qty_indicators) and not any(av in c.lower() for av in avoid_indicators)]
+                if confidence_cols: return confidence_cols
+                return []
             
-            def smart_detect_price_columns(numeric_cols):
-                """Smart detection of price-like columns"""
-                price_indicators = ['price', 'amount', 'value', 'revenue', 'income', 'sales', 'total', 'sum', 'cost', 'fee', 'charge']
-                price_cols = []
+            def smart_detect_customer_columns(cols):
+                customer_indicators = ['customer', 'client']
+                avoid_indicators = ['product', 'item', 'date']
                 
-                for col in numeric_cols:
-                    col_lower = col.lower()
-                    # Check if column name contains price indicators
-                    if any(indicator in col_lower for indicator in price_indicators):
-                        price_cols.append(col)
-                    # Check if values look like prices (positive, reasonable range)
-                    elif df[col].min() >= 0 and df[col].max() < 1000000:  # Reasonable price range
-                        price_cols.append(col)
-                
-                # If no obvious price columns, use the largest numeric column
-                if not price_cols and numeric_cols:
-                    price_cols = [df[numeric_cols].max().idxmax()]  # Column with highest values
-                
-                return price_cols
+                confidence_cols = [c for c in cols if any(ind in c.lower() for ind in customer_indicators) and not any(av in c.lower() for av in avoid_indicators)]
+                if confidence_cols: return confidence_cols
+                return []
             
-            def smart_detect_quantity_columns(numeric_cols):
-                """Smart detection of quantity-like columns"""
-                qty_indicators = ['quantity', 'qty', 'count', 'number', 'units', 'items', 'pieces', 'volume', 'amount']
-                quantity_cols = []
+            def smart_detect_product_columns(cols):
+                product_indicators = ['product', 'item', 'desc', 'sku']
+                avoid_indicators = ['customer', 'client', 'date', 'price', 'qty']
                 
-                for col in numeric_cols:
-                    col_lower = col.lower()
-                    if any(indicator in col_lower for indicator in qty_indicators):
-                        quantity_cols.append(col)
-                    # Check if values look like quantities (integers, reasonable range)
-                    elif df[col].dtype in ['int64', 'int32'] and df[col].max() < 10000:
-                        quantity_cols.append(col)
-                
-                return quantity_cols
-            
-            def smart_detect_customer_columns(text_cols):
-                """Smart detection of customer-like columns"""
-                customer_indicators = ['customer', 'client', 'user', 'buyer', 'purchaser', 'name', 'id', 'person']
-                customer_cols = []
-                
-                for col in text_cols:
-                    col_lower = col.lower()
-                    if any(indicator in col_lower for indicator in customer_indicators):
-                        customer_cols.append(col)
-                    # Check if it looks like an ID or name column
-                    elif 'id' in col_lower or 'name' in col_lower:
-                        customer_cols.append(col)
-                
-                return customer_cols
-            
-            def smart_detect_product_columns(text_cols):
-                """Smart detection of product-like columns"""
-                product_indicators = ['product', 'item', 'service', 'goods', 'merchandise', 'category', 'type', 'class']
-                product_cols = []
-                
-                for col in text_cols:
-                    col_lower = col.lower()
-                    if any(indicator in col_lower for indicator in product_indicators):
-                        product_cols.append(col)
-                
-                return product_cols
-            
-            # Get all columns by type
-            numeric_cols = find_numeric_columns()
-            text_cols = find_text_columns()
+                confidence_cols = [c for c in cols if any(ind in c.lower() for ind in product_indicators) and not any(av in c.lower() for av in avoid_indicators)]
+                if confidence_cols: return confidence_cols
+                return []
+            # Pass all columns instead of split types, as IDs like CustomerNo can be parsed as float64
+            all_columns = df.columns.tolist()
             
             # Smart detection
-            price_cols = smart_detect_price_columns(numeric_cols)
-            quantity_cols = smart_detect_quantity_columns(numeric_cols)
-            customer_cols = smart_detect_customer_columns(text_cols)
-            product_cols = smart_detect_product_columns(text_cols)
+            price_cols = smart_detect_price_columns(all_columns)
+            quantity_cols = smart_detect_quantity_columns(all_columns)
+            customer_cols = smart_detect_customer_columns(all_columns)
+            product_cols = smart_detect_product_columns(all_columns)
             
             print(f"[INFO] Price columns detected: {price_cols}")
             print(f"[INFO] Quantity columns detected: {quantity_cols}")
@@ -277,32 +247,32 @@ def business_transform_data():
                 if price_cols and quantity_cols:
                     price_col = price_cols[0]
                     quantity_col = quantity_cols[0]
-                    df['Total_Revenue'] = df[price_col] * df[quantity_col]
-                    print(f"[SUCCESS] Added Total_Revenue using {price_col} * {quantity_col}")
+                    # Use abs() so any remaining negative quantities (returns) don't flip revenue
+                    df['Total_Revenue'] = df[price_col] * df[quantity_col].abs()
+                    print(f"[SUCCESS] Added Total_Revenue using {price_col} * abs({quantity_col})")
                 elif price_cols:
                     df['Total_Revenue'] = df[price_cols[0]]
                     print(f"[SUCCESS] Added Total_Revenue using {price_cols[0]}")
                 
-                # 2. Profit (Revenue - Cost, or use a reasonable margin)
-                if 'Total_Revenue' in df.columns:
-                    # Calculate profit as 20% margin of revenue (realistic business scenario)
-                    df['Profit'] = df['Total_Revenue'] * 0.20
-                    print(f"[SUCCESS] Added Profit as 20% margin of Total_Revenue")
-                elif len(price_cols) >= 2:
-                    # If we have cost and selling price
-                    df['Profit'] = df[price_cols[0]] - df[price_cols[1]]
-                    print(f"[SUCCESS] Added Profit using {price_cols[0]} - {price_cols[1]}")
-                elif price_cols:
-                    # If only one price column, assume 20% margin
-                    df['Profit'] = df[price_cols[0]] * 0.20
-                    print(f"[SUCCESS] Added Profit as 20% margin of {price_cols[0]}")
+                # 2. Data-Driven Feature: Price Category (Clustering based on data distribution)
+                if price_cols:
+                    p_col = price_cols[0]
+                    # We use pandas qcut to statistically cluster prices into 3 tiers based on the dataset's actual distribution
+                    try:
+                        # Convert to string right away to prevent Categorical dtype errors during df.fillna('N/A') later
+                        df['Price_Tier_Predicted'] = pd.qcut(df[p_col], q=3, labels=['Low', 'Medium', 'High'], duplicates='drop').astype(str)
+                        print(f"[SUCCESS] Predicted/Clustered Price_Tier based on {p_col} distribution")
+                    except Exception as q_err:
+                        # Fallback if variation is too low
+                        median_price = df[p_col].median()
+                        df['Price_Tier_Predicted'] = np.where(df[p_col] > median_price, 'High', 'Low')
+                        print(f"[SUCCESS] Predicted Price_Tier using median split")
                 
                 # 3. Customer Value (if we have customer and revenue)
                 if customer_cols and 'Total_Revenue' in df.columns:
                     customer_col = customer_cols[0]
-                    customer_revenue = df.groupby(customer_col)['Total_Revenue'].sum()
-                    df['Customer_Value'] = df[customer_col].map(customer_revenue)
-                    print(f"[SUCCESS] Added Customer_Value using {customer_col}")
+                    df['Customer_Value'] = df.groupby(customer_col)['Total_Revenue'].transform('sum').round(2)
+                    print(f"[SUCCESS] Added Customer_Value using {customer_col} lifetime sum")
                         
                 print("[SUCCESS] Added 3 essential business metrics")
             except Exception as e:
@@ -364,11 +334,18 @@ def business_transform_data():
                         continue
                     
                     # SUPER SIMPLE: Only 2 essential date features
-                    df[f'{col}_Year'] = df[col].dt.year
-                    df[f'{col}_Quarter'] = df[col].dt.quarter
+                    year_col_name = f'{col}_Year'
+                    quarter_col_name = f'{col}_Quarter'
                     
-                    date_features_count += 2  # Only 2 essential date features
-                    print(f"[SUCCESS] Added 2 essential date features for {col}")
+                    if year_col_name not in df.columns:
+                        df[year_col_name] = df[col].dt.year
+                        date_features_count += 1
+                        
+                    if quarter_col_name not in df.columns:
+                        df[quarter_col_name] = df[col].dt.quarter
+                        date_features_count += 1
+                        
+                    print(f"[SUCCESS] Added essential date features for {col} (if not already existing)")
                 except Exception as e:
                     print(f"[ERROR] Error processing date column {col}: {e}")
             
@@ -384,12 +361,15 @@ def business_transform_data():
             def find_categorical_columns():
                 categorical_columns = []
                 
-                # 1. Object/string columns
-                object_cols = df.select_dtypes(include=['object', 'string']).columns.tolist()
+                # 1. Object/string columns (ignoring already encoded ones recursively)
+                object_cols = [c for c in df.select_dtypes(include=['object', 'string']).columns if not c.endswith('_Encoded')]
                 categorical_columns.extend(object_cols)
                 
                 # 2. Low-cardinality numeric columns (might be categories)
                 for col in df.select_dtypes(include=['int64', 'float64']).columns:
+                    if col.endswith('_Encoded'):
+                        continue # Skip already encoded outputs to prevent _Encoded_Encoded
+                    
                     unique_count = df[col].nunique()
                     if 2 <= unique_count <= 20:  # Low cardinality numeric
                         categorical_columns.append(col)
@@ -410,17 +390,24 @@ def business_transform_data():
                     unique_count = df[col].nunique()
                     print(f"[INFO] Column {col} has {unique_count} unique values")
                     
-                    if unique_count < 100 and unique_count > 1:  # More flexible limits
-                        # Standard encoding
-                        df[f'{col}_Encoded'] = pd.Categorical(df[col]).codes
-                        
-                        # SUPER SIMPLE: Skip all categorical encoding to keep it minimal
-                        print(f"[SUCCESS] Encoded {col} (no extra features added)")
-                        
-                        categories_encoded_count += 1
-                        print(f"[SUCCESS] Successfully encoded {col}")
+                    # Skip pure-ID columns (very high cardinality with no analytical value)
+                    # e.g. StockCode / ProductNo / TransactionID — encoding them wastes space
+                    id_like = any(k in col.lower() for k in ['id', 'no', 'code', 'sku', 'ref', 'transaction'])
+                    if id_like and unique_count > 500:
+                        print(f"[WARNING] Skipped {col} — looks like an ID column ({unique_count} unique values)")
+                        continue
+                    
+                    if unique_count <= 500 and unique_count > 1:  # Generous upper limit for categories
+                        encoded_col_name = f'{col}_Encoded'
+                        # Only encode if it doesn't already exist
+                        if encoded_col_name not in df.columns:
+                            df[encoded_col_name] = pd.Categorical(df[col]).codes
+                            categories_encoded_count += 1
+                            print(f"[SUCCESS] Encoded {col} → {encoded_col_name} ({unique_count} categories)")
+                        else:
+                            print(f"[INFO] Skipped {col} — {encoded_col_name} already exists")
                     else:
-                        print(f"[WARNING] Skipped {col} (unique values: {unique_count} - outside range 2-100)")
+                        print(f"[WARNING] Skipped {col} (unique values: {unique_count} — too many for encoding)")
                 except Exception as e:
                     print(f"[ERROR] Error processing {col}: {e}")
             
@@ -462,6 +449,9 @@ def business_transform_data():
         })
         
     except Exception as e:
+        import traceback
+        print(f"[ERROR] Transform data failed: {e}")
+        print(traceback.format_exc())
         return jsonify({'error': str(e)}), 500
 
 @business_bp.route('/api/business/analyze', methods=['POST'])

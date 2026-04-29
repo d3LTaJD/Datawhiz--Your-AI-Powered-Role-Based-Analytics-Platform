@@ -1,0 +1,253 @@
+/* =============================================================
+   DataWhiz UI Utilities — Toast Notifications & Modal Dialogs
+   Premium dark-themed components with smooth animations
+   ============================================================= */
+
+/* ---- Toast Container ---- */
+#dw-toast-container {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 99999;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+  max-width: 380px;
+  width: 100%;
+}
+
+/* ---- Toast Item ---- */
+.dw-toast {
+  pointer-events: all;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(22, 27, 34, 0.92);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.3);
+  color: #e6edf3;
+  font-family: 'Inter', -apple-system, sans-serif;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  cursor: pointer;
+  overflow: hidden;
+  position: relative;
+  transform: translateX(120%);
+  opacity: 0;
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1),
+              opacity 0.3s ease;
+  flex-shrink: 0;
+}
+
+.dw-toast.show {
+  transform: translateX(0);
+  opacity: 1;
+}
+
+.dw-toast.hide {
+  transform: translateX(120%);
+  opacity: 0;
+  transition: transform 0.3s ease, opacity 0.25s ease;
+}
+
+/* Left color accent border */
+.dw-toast::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 12px 0 0 12px;
+}
+
+/* Toast variants */
+.dw-toast-info::before    { background: #6c63ff; }
+.dw-toast-success::before { background: #00c9a7; }
+.dw-toast-warning::before { background: #ffb86b; }
+.dw-toast-error::before   { background: #ff6b6b; }
+
+/* Toast icon */
+.dw-toast-icon {
+  font-size: 1.1rem;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Toast body */
+.dw-toast-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.dw-toast-title {
+  font-weight: 600;
+  font-size: 0.875rem;
+  color: #e6edf3;
+  margin-bottom: 2px;
+}
+
+.dw-toast-message {
+  font-size: 0.8rem;
+  color: #8b949e;
+  word-break: break-word;
+}
+
+/* Toast close button */
+.dw-toast-close {
+  background: none;
+  border: none;
+  color: #8b949e;
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  padding: 0;
+  flex-shrink: 0;
+  transition: color 0.2s ease;
+}
+
+.dw-toast-close:hover {
+  color: #e6edf3;
+}
+
+/* Toast progress bar */
+.dw-toast-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  width: 100%;
+  transform-origin: left;
+  border-radius: 0 0 12px 12px;
+  animation: dw-progress linear forwards;
+}
+
+.dw-toast-info .dw-toast-progress    { background: #6c63ff; }
+.dw-toast-success .dw-toast-progress { background: #00c9a7; }
+.dw-toast-warning .dw-toast-progress { background: #ffb86b; }
+.dw-toast-error .dw-toast-progress   { background: #ff6b6b; }
+
+@keyframes dw-progress {
+  from { transform: scaleX(1); }
+  to   { transform: scaleX(0); }
+}
+
+/* ============================================================
+   Modal Overlay
+   ============================================================ */
+#dw-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 99998;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s ease, visibility 0.25s ease;
+}
+
+#dw-modal-overlay.show {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* ---- Modal Box ---- */
+.dw-modal {
+  background: #161b22;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255,255,255,0.04);
+  padding: 28px;
+  width: 90%;
+  max-width: 420px;
+  font-family: 'Inter', -apple-system, sans-serif;
+  color: #e6edf3;
+  transform: scale(0.92) translateY(12px);
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+#dw-modal-overlay.show .dw-modal {
+  transform: scale(1) translateY(0);
+}
+
+.dw-modal-icon {
+  font-size: 2.2rem;
+  text-align: center;
+  margin-bottom: 14px;
+}
+
+.dw-modal-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #e6edf3;
+  margin-bottom: 8px;
+  text-align: center;
+}
+
+.dw-modal-message {
+  font-size: 0.875rem;
+  color: #8b949e;
+  line-height: 1.6;
+  text-align: center;
+  margin-bottom: 22px;
+  white-space: pre-wrap;
+}
+
+.dw-modal-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.dw-modal-btn {
+  padding: 10px 24px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  transition: all 0.2s ease;
+  font-family: 'Inter', -apple-system, sans-serif;
+}
+
+.dw-modal-btn-primary {
+  background: linear-gradient(135deg, #6c63ff, #4f46e5);
+  color: white;
+  box-shadow: 0 4px 12px rgba(108, 99, 255, 0.35);
+}
+
+.dw-modal-btn-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(108, 99, 255, 0.5);
+}
+
+.dw-modal-btn-secondary {
+  background: rgba(255, 255, 255, 0.06);
+  color: #8b949e;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dw-modal-btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #e6edf3;
+}
+
+.dw-modal-btn-danger {
+  background: linear-gradient(135deg, #ff6b6b, #e53e3e);
+  color: white;
+  box-shadow: 0 4px 12px rgba(255, 107, 107, 0.35);
+}
+
+.dw-modal-btn-danger:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(255, 107, 107, 0.5);
+}

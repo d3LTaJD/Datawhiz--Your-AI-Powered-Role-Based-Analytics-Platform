@@ -8,7 +8,9 @@
     "dev": "electron . --dev",
     "build": "electron-builder",
     "dist": "electron-builder --publish=never",
-    "build:installer": "powershell -ExecutionPolicy Bypass -File ./build-installer-final.ps1",
+    "setup": "powershell -ExecutionPolicy Bypass -File ./setup.ps1",
+    "setup:installer": "powershell -ExecutionPolicy Bypass -File ./setup.ps1 -BuildInstaller",
+    "build:installer": "powershell -ExecutionPolicy Bypass -File ./build-installer.ps1",
     "build:unpacked": "electron-builder --dir --win --x64",
     "build:inno": "powershell -ExecutionPolicy Bypass -File ./build-inno-installer.ps1"
   },
@@ -50,6 +52,20 @@
       "backend/**/*",
       "requirements.txt"
     ],
+    "extraResources": [
+      {
+        "from": "python/",
+        "to": "python"
+      },
+      {
+        "from": "backend/",
+        "to": "backend"
+      },
+      {
+        "from": "requirements.txt",
+        "to": "requirements.txt"
+      }
+    ],
     "win": {
       "target": [
         {
@@ -74,7 +90,10 @@
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
       "installerHeaderIcon": "assets/icon.ico",
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": false,
+      "menuCategory": "DataWhiz",
+      "artifactName": "${productName}-${version}-Setup.${ext}"
     },
     "mac": {
       "target": "dmg",

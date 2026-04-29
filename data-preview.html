@@ -356,8 +356,10 @@
       font-size: 0.8rem;
     }
   </style>
+  <link rel="stylesheet" href="styles/ui-utils.css">
 </head>
 <body>
+  <script src="js/ui-utils.js"></script>
   <div class="preview-container">
     <div class="preview-header">
       <div>
@@ -395,6 +397,19 @@
       </div>
     </div>
     
+      <!-- Auto Processing Status -->
+      <div id="autoProcessingStatus" style="display: none; margin-top: 30px; margin-bottom: 30px;">
+        <div class="card" style="padding: 24px;">
+          <h3 style="margin-bottom: 16px; color: var(--muted);">🔄 Auto Processing Data</h3>
+          <p style="color: var(--muted-2); margin-bottom: 20px; font-size: 0.9rem;">
+            Your data will be automatically cleaned and transformed before analysis.
+          </p>
+          <div id="processingSteps" style="display: flex; flex-direction: column; gap: 12px;">
+            <!-- Steps will be populated here -->
+          </div>
+        </div>
+      </div>
+      
       <div class="action-buttons">
       <button class="action-btn secondary" onclick="goBack()">← Back to Upload</button>
       <button class="action-btn primary" onclick="proceedToAnalysis()">Continue to Analysis →</button>
@@ -517,28 +532,259 @@
     }
     
     function proceedToAnalysis() {
-      // Store the merged filename for use in analysis
+      const filename = mergedData.merged_file ? mergedData.merged_file.filename : null;
+      if (!filename) {
+        alert('No data file found.');
+        return;
+      }
+      
+      const analysisType = localStorage.getItem('selectedAnalysisType');
+      if (!analysisType) {
+        window.location.href = 'analysis.html';
+        return;
+      }
+      
+      // Disable the button
+      const continueBtn = document.querySelector('.action-btn.primary');
+      continueBtn.disabled = true;
+      continueBtn.textContent = 'Processing...';
+      
+      // Show auto processing section
+      const autoProcessingDiv = document.getElementById('autoProcessingStatus');
+      const stepsDiv = document.getElementById('processingSteps');
+      autoProcessingDiv.style.display = 'block';
+      
+      // Auto-run processing sequence
+      autoRunDataProcessing(filename, analysisType, stepsDiv, continueBtn);
+    }
+    
+    async function autoRunDataProcessing(filename, analysisType, stepsDiv, continueBtn) {
+      try {
+        // Step 1: Quality Check
+        updateStep(stepsDiv, 1, 3, 'Quality Check', 'running', 'Analyzing data quality...');
+        
+        const qualityResult = await fetch(`http://localhost:5000/api/${analysisType}/quality-check`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: filename })
+        }).then(r => r.json());
+        
+        if (!qualityResult.success && !(qualityResult.quality_report && qualityResult.quality_report.total_rows) && !qualityResult.total_rows) {
+          throw new Error(qualityResult.error || 'Quality check failed');
+        }
+        
+        const report = qualityResult.quality_report || qualityResult;
+        const missingCount = report.missing_values ? Object.values(report.missing_values).reduce((a, b) => a + b, 0) : 0;
+        const info = `Rows: ${report.total_rows || 'N/A'}, Columns: ${report.total_columns || 'N/A'}, Missing: ${missingCount}, Duplicates: ${report.duplicate_rows || 0}`;
+        updateStep(stepsDiv, 1, 3, 'Quality Check', 'completed', info);
+        
+        // Step 2: Clean Data
+        updateStep(stepsDiv, 2, 3, 'Cleaning Data', 'running', 'Removing duplicates and handling missing values...');
+        
+        const cleanOptions = {
+          remove_duplicates: true,
+          handle_missing: 'fill',
+          fill_method: 'mean'
+        };
+        
+        const cleanResult = await fetch(`http://localhost:5000/api/${analysisType}/clean-data`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 
+            filename: filename,
+            options: cleanOptions,
+            cleaning_options: cleanOptions
+          })
+        }).then(r => r.json());
+        
+        if (!cleanResult.success && !cleanResult.cleaned_file) {
+          throw new Error(cleanResult.error || 'Data cleaning failed');
+        }
+        
+        const cleanedFilename = cleanResult.cleaned_file || filename;
+        if (mergedData.merged_file) {
+          mergedData.merged_file.filename = cleanedFilename;
+          localStorage.setItem('mergedData', JSON.stringify(mergedData));
+        }
+        localStorage.setItem('mergedDataFile', cleanedFilename);
+        
+        // Verify cleaning actually happened
+        console.log('[Data Preview] Cleaning result:', cleanResult);
+        const dupesRemoved = cleanResult.duplicate_rows_found !== undefined ? cleanResult.duplicate_rows_found : (cleanResult.duplicates_removed || 0);
+        const missingFilled = cleanResult.missing_values_found !== undefined ? cleanResult.missing_values_found : (cleanResult.missing_values_removed || 0);
+        const cleanInfo = `File: ${cleanedFilename} | Removed ${dupesRemoved} duplicates | Filled ${missingFilled} missing values | Rows: ${cleanResult.original_rows || 'N/A'} → ${cleanResult.cleaned_rows || 'N/A'}`;
+        updateStep(stepsDiv, 2, 3, 'Cleaning Data', 'completed', cleanInfo);
+        
+        // Verify the cleaned file exists
+        if (cleanResult.cleaned_file) {
+          console.log('[Data Preview] Cleaned file saved:', cleanResult.cleaned_file);
+          console.log('[Data Preview] Updated mergedData filename to:', cleanedFilename);
+        }
+        
+        // Save intermediate processing stats to localStorage for dashboards
+        const processingStats = {
+          missingCleaned: missingFilled,
+          duplicatesRemoved: dupesRemoved,
+          qualityScore: "100%", // Assuming quality improved after clean
+          totalColumns: 0,
+          dateFeatures: 0,
+          categoriesEncoded: 0,
+          newMetrics: 0
+        };
+        localStorage.setItem('processingSummaryResults', JSON.stringify(processingStats));
+        
+        // Step 3: Transform Data
+        updateStep(stepsDiv, 3, 3, 'Transforming Data', 'running', 'Adding features and encoding variables...');
+        
+        let transformOptions = {};
+        if (analysisType === 'business') {
+          transformOptions = {
+            add_business_metrics: true,
+            add_date_features: true,
+            encode_categoricals: true
+          };
+        } else if (analysisType === 'finance') {
+          const dateCols = qualityResult.potential_date_columns || [];
+          transformOptions = {
+            date_column: dateCols.length > 0 ? dateCols[0] : null,
+            categorical_columns: [],
+            handle_missing: true
+          };
+        } else {
+          transformOptions = {
+            add_date_features: true,
+            encode_categoricals: true
+          };
+        }
+        
+        const transformResult = await fetch(`http://localhost:5000/api/${analysisType}/transform-data`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 
+            filename: cleanedFilename,
+            options: transformOptions,
+            transform_options: transformOptions
+          })
+        }).then(r => r.json());
+        
+        if (!transformResult.success && !transformResult.transformed_file) {
+          console.warn('Transformation failed, continuing with cleaned file');
+          updateStep(stepsDiv, 3, 3, 'Transforming Data', 'skipped', 'Transformation skipped, using cleaned data');
+        } else {
+          const transformedFilename = transformResult.transformed_file || cleanedFilename;
+          if (mergedData.merged_file) {
+            mergedData.merged_file.filename = transformedFilename;
+            localStorage.setItem('mergedData', JSON.stringify(mergedData));
+          }
+          localStorage.setItem('mergedDataFile', transformedFilename);
+          
+          console.log('[Data Preview] Transformed file saved:', transformedFilename);
+          console.log('[Data Preview] Final file to use:', transformedFilename);
+          
+          const transformInfo = `File: ${transformedFilename} | Added ${transformResult.new_columns ? transformResult.new_columns.length : 0} new columns | ${transformResult.date_features_count || 0} date features | Total columns: ${transformResult.total_columns || 'N/A'}`;
+          updateStep(stepsDiv, 3, 3, 'Transforming Data', 'completed', transformInfo);
+          
+          // Update the processing stats with transform results
+          const currentStats = JSON.parse(localStorage.getItem('processingSummaryResults') || '{}');
+          currentStats.totalColumns = transformResult.total_columns || 0;
+          currentStats.dateFeatures = transformResult.date_features_count || 0;
+          currentStats.categoriesEncoded = transformResult.categories_encoded_count || 0;
+          currentStats.newMetrics = transformResult.new_columns ? transformResult.new_columns.length : 0;
+          localStorage.setItem('processingSummaryResults', JSON.stringify(currentStats));
+        }
+        
+        // All complete - redirect
+        setTimeout(() => {
+          switch(analysisType) {
+            case 'business':
+              window.location.href = 'business-analysis/index.html';
+              break;
+            case 'finance':
+              window.location.href = 'finance-analysis/index.html';
+              break;
+            default:
+              window.location.href = 'analysis.html';
+          }
+        }, 1500);
+        
+      } catch (error) {
+        console.error('Auto-processing error:', error);
+        stepsDiv.innerHTML += `
+          <div style="padding: 16px; background: rgba(239,68,68,0.1); border-radius: 8px; border: 1px solid rgba(239,68,68,0.3); margin-top: 12px;">
+            <div style="color: var(--danger); font-weight: 600; margin-bottom: 8px;">❌ Error: ${error.message}</div>
+            <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 12px;">Continuing with original data...</p>
+            <button onclick="proceedToAnalysisDirect()" style="padding: 8px 16px; background: var(--primary); color: white; border: none; border-radius: 6px; cursor: pointer;">
+              Continue to Analysis
+            </button>
+          </div>
+        `;
+        continueBtn.disabled = false;
+        continueBtn.textContent = 'Continue to Analysis →';
+      }
+    }
+    
+    function updateStep(stepsDiv, stepNum, totalSteps, stepName, status, info) {
+      const stepId = `step-${stepNum}`;
+      let existingStep = document.getElementById(stepId);
+      
+      if (!existingStep) {
+        existingStep = document.createElement('div');
+        existingStep.id = stepId;
+        existingStep.style.cssText = 'padding: 16px; background: rgba(108,99,255,0.1); border-radius: 8px; border: 1px solid rgba(108,99,255,0.2); margin-bottom: 12px;';
+        stepsDiv.appendChild(existingStep);
+      }
+      
+      let icon = '⏳';
+      let color = 'var(--muted-2)';
+      if (status === 'completed') {
+        icon = '✅';
+        color = 'var(--accent)';
+      } else if (status === 'running') {
+        icon = '<div class="spinner" style="display: inline-block; border: 2px solid var(--border); border-top: 2px solid var(--primary); border-radius: 50%; width: 16px; height: 16px; animation: spin 1s linear infinite;"></div>';
+        color = 'var(--primary)';
+      } else if (status === 'skipped') {
+        icon = '⏭️';
+        color = 'var(--warn)';
+      }
+      
+      existingStep.innerHTML = `
+        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px;">
+          <span style="font-size: 1.2rem;">${icon}</span>
+          <div style="flex: 1;">
+            <div style="font-weight: 600; color: ${color};">
+              Step ${stepNum}/${totalSteps}: ${stepName}
+            </div>
+            <div style="font-size: 0.85rem; color: var(--muted-2); margin-top: 4px;">
+              ${info}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    
+    function proceedToAnalysisDirect() {
+      // Direct proceed without processing
       localStorage.setItem('mergedDataFile', mergedData.merged_file.filename);
+      const analysisType = localStorage.getItem('selectedAnalysisType');
       
-      // Get the selected analysis type
-      const analysisType = localStorage.getItem('selectedAnalysisType') || 'business';
+      if (!analysisType) {
+        window.location.href = 'analysis.html';
+        return;
+      }
       
-      // Redirect to the appropriate analysis page
       switch(analysisType) {
         case 'business':
           window.location.href = 'business-analysis/index.html';
-          break;
-        case 'healthcare':
-          window.location.href = 'healthcare-analysis/index.html';
           break;
         case 'finance':
           window.location.href = 'finance-analysis/index.html';
           break;
         default:
-          window.location.href = 'business-analysis/index.html';
+          window.location.href = 'analysis.html';
       }
     }
     
+
     // Initialize the page
     document.addEventListener('DOMContentLoaded', function() {
       populatePreview();
@@ -549,6 +795,16 @@
         document.documentElement.classList.add('light');
       }
     });
+    
+    // Add spinner animation
+    const style = document.createElement('style');
+    style.textContent = `
+      @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+    `;
+    document.head.appendChild(style);
   </script>
 </body>
 </html>

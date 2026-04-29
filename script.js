@@ -1,5 +1,5 @@
 // Modern JavaScript for DataWhiz Electron App
-const { ipcRenderer } = require('electron');
+// IPC is accessed via the secure preload bridge (window.electronAPI)
 
 class DataWhizApp {
     constructor() {
@@ -117,7 +117,7 @@ class DataWhizApp {
             this.showLoadingOverlay();
             
             // Launch the main dashboard
-            const result = await ipcRenderer.invoke('launch-dashboard');
+            const result = await window.electronAPI.invoke('launch-dashboard');
             
             if (result.success) {
                 this.showNotification('Dashboard launched successfully!', 'success');

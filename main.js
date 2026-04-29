@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
 const path = require('path');
 const { spawn } = require('child_process');
 const fs = require('fs');
+const { checkPythonDependencies, installPythonDependencies } = require('./check-dependencies');
 
 let mainWindow;
 let splashWindow;
@@ -126,8 +127,9 @@ function createSplashWindow() {
     transparent: false,
     alwaysOnTop: true,
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, 'preload.js')
     },
     resizable: false,
     show: false,
@@ -157,9 +159,9 @@ function createWindow() {
     width: 1200,
     height: 800,
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
-      enableRemoteModule: true,
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, 'preload.js'),
       spellcheck: false
     },
     icon: iconPath,
@@ -237,46 +239,106 @@ function createWindow() {
   }
 }
 
+// Function to detect available Python command by testing them
+async function detectPythonCommand() {
+  const pythonCommands = process.platform === 'win32'
+    ? ['py', 'python', 'python3', 'Python', 'python.exe', 'Python.exe', 'python3.exe']
+    : ['python3', 'python', 'python3.11', 'python3.12', 'python3.10'];
+  
+  for (const cmd of pythonCommands) {
+    try {
+      // Test if command exists and works
+      const testProcess = spawn(cmd, ['--version'], {
+        stdio: 'pipe',
+        shell: false
+      });
+      
+      await new Promise((resolve, reject) => {
+        testProcess.on('close', (code) => {
+          if (code === 0) {
+            resolve();
+          } else {
+            reject(new Error(`Command failed with code ${code}`));
+          }
+        });
+        testProcess.on('error', reject);
+        // Timeout after 2 seconds
+        setTimeout(() => {
+          testProcess.kill();
+          reject(new Error('Timeout'));
+        }, 2000);
+      });
+      
+      // If we get here, the command works
+      if (isDevelopment) {
+        console.log(`Found working Python command: ${cmd}`);
+      }
+      return cmd;
+    } catch (error) {
+      // Try next command
+      continue;
+    }
+  }
+  
+  // If no command worked, return the first one as fallback
+  return pythonCommands[0];
+}
+
 // Function to start the Python backend
-function startBackend() {
+async function startBackend() {
   // Get the app path - works for both development, packaged, and installed apps
   let appPath;
   let backendPath;
-  
-  // Try multiple possible locations for the backend
-  const possiblePaths = [];
+  let pythonExe;
   
   if (app.isPackaged) {
-    // For electron-builder packaged app
-    const unpackedPath = path.join(process.resourcesPath, 'app.asar.unpacked', 'backend');
-    const resourcesPath = path.join(process.resourcesPath, 'backend');
-    possiblePaths.push(unpackedPath);
-    possiblePaths.push(resourcesPath);
+    // For packaged/installed app: use embedded Python from resourcesPath
+    const resourcesPython = path.join(process.resourcesPath, 'python', 'python.exe');
+    const resourcesBackend = path.join(process.resourcesPath, 'backend');
+    
+    // Check if embedded Python exists
+    if (fs.existsSync(resourcesPython)) {
+      pythonExe = resourcesPython;
+      backendPath = resourcesBackend;
+      appPath = process.resourcesPath;
+      
+      if (isDevelopment) {
+        console.log('Using embedded Python from resources:', pythonExe);
+        console.log('Using backend from resources:', backendPath);
+      }
+    } else {
+      // Fallback: try unpacked location
+      const unpackedBackend = path.join(process.resourcesPath, 'app.asar.unpacked', 'backend');
+      if (fs.existsSync(unpackedBackend)) {
+        backendPath = unpackedBackend;
+        appPath = path.dirname(backendPath);
+      } else {
+        backendPath = resourcesBackend;
+        appPath = process.resourcesPath;
+      }
+      
+      // Fallback to system Python if embedded not found
+      pythonExe = null;
+    }
+  } else {
+    // For development: use system Python
+    backendPath = path.join(__dirname, 'backend');
+    appPath = __dirname;
+    pythonExe = null; // Will use system Python
   }
   
-  // For installed app, backend might be next to the executable
-  const exeDirBackend = path.join(path.dirname(process.execPath), 'backend');
-  possiblePaths.push(exeDirBackend);
-  
-  // For development
-  const devBackend = path.join(__dirname, 'backend');
-  possiblePaths.push(devBackend);
-  
-  // Find the first path that exists
-  backendPath = possiblePaths.find(p => fs.existsSync(p));
-  
-  if (!backendPath) {
-    console.error('Backend not found in any of these locations:', possiblePaths);
+  // Verify backend exists
+  if (!fs.existsSync(backendPath)) {
+    console.error('Backend not found at:', backendPath);
     dialog.showErrorBox(
       'Backend Error',
       `Python backend folder not found.\n\n` +
-      `Searched in:\n${possiblePaths.join('\n')}\n\n` +
+      `Expected location: ${backendPath}\n\n` +
       `Please ensure the backend folder is properly installed.`
     );
     return;
   }
   
-  appPath = path.dirname(backendPath);
   if (isDevelopment) {
     console.log('Found backend at:', backendPath);
   }
@@ -296,14 +358,98 @@ function startBackend() {
     return;
   }
 
-  // Determine Python command - try multiple options for Windows
-  // Priority: py (Python Launcher) -> python -> python3 -> python.exe
+  // Determine Python command
   let pythonCmd;
-  const pythonCommands = process.platform === 'win32' 
-    ? ['py', 'python', 'python3', 'python.exe']
-    : ['python3', 'python'];
-  
-  pythonCmd = pythonCommands[0]; // Start with first option
+  if (pythonExe && fs.existsSync(pythonExe)) {
+    // Use embedded Python
+    pythonCmd = pythonExe;
+    if (isDevelopment) {
+      console.log('Using embedded Python:', pythonCmd);
+    }
+  } else {
+    // Detect available system Python command
+    pythonCmd = await detectPythonCommand();
+    
+    if (app.isPackaged) {
+      // In packaged app, embedded Python should exist - show warning
+      console.warn('Embedded Python not found, falling back to system Python');
+      dialog.showMessageBox(mainWindow || BrowserWindow.getFocusedWindow() || null, {
+        type: 'warning',
+        title: 'Python Not Found',
+        message: 'Embedded Python not found. Using system Python.',
+        detail: `The app will try to use system Python (${pythonCmd}).\n\n` +
+                `If this fails, please ensure Python 3.11+ is installed.`
+      });
+    }
+  }
+
+  // Check if Python dependencies are installed (only for system Python, not embedded)
+  // If using embedded Python, dependencies are already installed in site-packages
+  if (app.isPackaged && !isDevelopment && (!pythonExe || !fs.existsSync(pythonExe))) {
+    // Only check dependencies if using system Python (embedded Python has packages pre-installed)
+    try {
+      const depsCheck = await checkPythonDependencies(backendPath, pythonCmd);
+      if (!depsCheck.installed) {
+        console.log('Python dependencies not installed. Attempting to install...');
+        const installResult = await dialog.showMessageBox(mainWindow || BrowserWindow.getFocusedWindow() || null, {
+          type: 'question',
+          title: 'Python Dependencies Required',
+          message: 'Python dependencies are not installed.',
+          detail: 'DataWhiz needs to install Python packages (Flask, pandas, etc.) to run.\n\n' +
+                  'This will run: py -m pip install -r requirements.txt\n\n' +
+                  'Click "Yes" to install now, or "No" to install manually later.',
+          buttons: ['Yes, Install Now', 'No, I\'ll Install Later'],
+          defaultId: 0,
+          cancelId: 1
+        });
+
+        if (installResult.response === 0) {
+          try {
+            await installPythonDependencies(backendPath, pythonCmd);
+            console.log('Python dependencies installed successfully');
+            dialog.showMessageBox(mainWindow || BrowserWindow.getFocusedWindow() || null, {
+              type: 'info',
+              title: 'Installation Complete',
+              message: 'Python dependencies installed successfully!',
+              detail: 'The application will now start the backend.'
+            });
+          } catch (installError) {
+            console.error('Failed to install dependencies:', installError);
+            dialog.showErrorBox(
+              'Installation Failed',
+              `Failed to install Python dependencies:\n\n${installError.message}\n\n` +
+              `Please install manually:\n` +
+              `1. Open Command Prompt as Administrator\n` +
+              `2. Navigate to: ${appPath}\n` +
+              `3. Run: py -m pip install -r requirements.txt\n\n` +
+              `Or run: powershell -ExecutionPolicy Bypass -File post-install.ps1`
+            );
+            return;
+          }
+        } else {
+          dialog.showMessageBox(mainWindow || BrowserWindow.getFocusedWindow() || null, {
+            type: 'warning',
+            title: 'Dependencies Not Installed',
+            message: 'Python dependencies are required.',
+            detail: `Please install Python dependencies manually:\n\n` +
+                    `1. Open Command Prompt\n` +
+                    `2. Navigate to: ${appPath}\n` +
+                    `3. Run: py -m pip install -r requirements.txt\n\n` +
+                    `Or run: powershell -ExecutionPolicy Bypass -File post-install.ps1\n\n` +
+                    `The application will attempt to start, but may not work correctly.`
+          });
+        }
+      }
+    } catch (checkError) {
+      console.error('Error checking dependencies:', checkError);
+      // Continue anyway - might work if dependencies are installed
+    }
+  } else if (pythonExe && fs.existsSync(pythonExe)) {
+    // Using embedded Python - dependencies are already installed, skip check
+    if (isDevelopment) {
+      console.log('Using embedded Python - dependencies already installed, skipping check');
+    }
+  }
   
   // Try to find Python in common locations or PATH
   const requirementsPath = path.join(appPath, 'requirements.txt');
@@ -317,28 +463,42 @@ function startBackend() {
     console.log('Starting Python backend:', scriptToRun);
     console.log('Backend path:', backendPath);
     console.log('Python command:', pythonCmd);
-    console.log('Trying Python commands in order:', pythonCommands.join(', '));
+    if (pythonExe && fs.existsSync(pythonExe)) {
+      console.log('Using embedded Python from resources');
+    } else {
+      const fallbackCommands = process.platform === 'win32' 
+        ? ['py', 'python', 'python3', 'Python', 'python.exe', 'Python.exe', 'python3.exe']
+        : ['python3', 'python', 'python3.11', 'python3.12', 'python3.10'];
+      console.log('Using system Python, fallback commands:', fallbackCommands.join(', '));
+    }
   }
   
   // Start the backend process
   const spawnOptions = {
     cwd: backendPath,
     stdio: ['ignore', 'pipe', 'pipe'],
-    shell: true,
+    shell: false, // Use shell: false for better control with embedded Python
     env: {
       ...process.env,
       PYTHONUNBUFFERED: '1',
-      FLASK_DEBUG: isDevelopment ? 'true' : 'false'  // Enable Flask debug mode in development
+      FLASK_DEBUG: isDevelopment ? 'true' : 'false',  // Enable Flask debug mode in development
+      // Set PYTHONPATH to include site-packages if using embedded Python
+      ...(pythonExe && fs.existsSync(pythonExe) ? {
+        PYTHONPATH: path.join(process.resourcesPath, 'python', 'site-packages')
+      } : {})
     }
   };
   
-  // Quote the script path to handle spaces on Windows
-  const quotedScriptPath = process.platform === 'win32' 
-    ? `"${scriptToRun}"` 
-    : scriptToRun;
+  // Use script path directly (no quoting needed with shell: false)
+  const scriptPath = scriptToRun;
   
-  // Try the first Python command
-  backendProcess = spawn(pythonCmd, [quotedScriptPath], spawnOptions);
+  if (isDevelopment) {
+    console.log('Starting backend with:', pythonCmd, scriptPath);
+    console.log('Working directory:', backendPath);
+  }
+  
+  // Start the backend process
+  backendProcess = spawn(pythonCmd, [scriptPath], spawnOptions);
 
   // Track backend process state
   let backendStarted = false;
@@ -392,26 +552,36 @@ function startBackend() {
     }
   });
 
-  backendProcess.on('error', (error) => {
+  backendProcess.on('error', async (error) => {
     console.error('Failed to start backend with command:', pythonCmd);
     console.error('Error:', error.message);
     
-    // If it's a "command not found" error and we have other commands to try
-    if (error.code === 'ENOENT' && pythonCommands.length > 1) {
-      const nextCmd = pythonCommands[1];
-      pythonCommands.shift(); // Remove failed command
+    // If using embedded Python and it fails, fall back to system Python
+    if (pythonExe && fs.existsSync(pythonExe) && error.code === 'ENOENT') {
+      console.warn('Embedded Python failed, falling back to system Python');
+      // Try system Python commands - detect working one
+      const nextCmd = await detectPythonCommand();
       if (isDevelopment) {
-        console.log(`Trying next Python command: ${nextCmd}`);
+        console.log(`Trying system Python command: ${nextCmd}`);
       }
       
-      // Retry with next command
+      // Retry with system Python
       try {
         // Clear previous health check if exists
         if (healthCheckInterval) {
           clearInterval(healthCheckInterval);
         }
         
-        backendProcess = spawn(nextCmd, [quotedScriptPath], spawnOptions);
+        // Update spawn options to remove PYTHONPATH for system Python
+        const systemSpawnOptions = {
+          ...spawnOptions,
+          env: {
+            ...spawnOptions.env,
+            PYTHONPATH: undefined
+          }
+        };
+        
+        backendProcess = spawn(nextCmd, [scriptPath], systemSpawnOptions);
         
         // Reset state for retry
         backendStarted = false;
@@ -462,7 +632,7 @@ function startBackend() {
         
         backendProcess.on('spawn', () => {
           console.log(`[Backend] Retry: Process spawned with PID: ${backendProcess.pid}`);
-          console.log(`[Backend] Retry: Command: ${nextCmd} ${quotedScriptPath}`);
+          console.log(`[Backend] Retry: Command: ${nextCmd} ${scriptPath}`);
         });
         
         backendProcess.on('error', (retryError) => {
@@ -536,7 +706,7 @@ function startBackend() {
   // Monitor process spawn - always log process details
   backendProcess.on('spawn', () => {
     console.log(`[Backend] Process spawned with PID: ${backendProcess.pid}`);
-    console.log(`[Backend] Command: ${pythonCmd} ${quotedScriptPath}`);
+    console.log(`[Backend] Command: ${pythonCmd} ${scriptPath}`);
     console.log(`[Backend] Working directory: ${backendPath}`);
     console.log(`[Backend] Process environment: FLASK_DEBUG=${spawnOptions.env.FLASK_DEBUG}`);
   });

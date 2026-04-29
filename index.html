@@ -5,8 +5,10 @@
   <title>DataWhiz - Professional Data Analytics Platform</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles/theme.css">
+  <link rel="stylesheet" href="styles/ui-utils.css">
 </head>
 <body>
+  <script src="js/ui-utils.js"></script>
   <div class="app">
     <aside class="sidebar">
       <div class="brand">
@@ -18,7 +20,7 @@
       <nav class="nav">
         <div class="item active">🏠 Dashboard</div>
         <div class="item" onclick="uploadData()">⬆️ Upload Data</div>
-        <div class="item" onclick="openAnalysisPage()">📊 Analysis</div>
+
         <div class="item" onclick="openMLPage()">🤖 Machine Learning</div>
         <div class="item" onclick="openSettingsPage()">⚙️ Settings</div>
       </nav>
@@ -123,7 +125,7 @@
                   <h5>📁 Supported Formats</h5>
                   <p>
                     <strong>Files:</strong> CSV, Excel (.xlsx), JSON<br>
-                    <strong>Analysis:</strong> Business, Healthcare, Finance<br>
+                    <strong>Analysis:</strong> Business, Finance<br>
                     <strong>ML Models:</strong> Random Forest, Gradient Boosting, K-Means<br>
                     <strong>Charts:</strong> Line, Bar, Scatter, Pie, Geographic<br>
                     <strong>Export:</strong> PNG, PDF, downloadable reports
@@ -369,201 +371,99 @@
       if (t === 'light') document.documentElement.classList.add('light');
     })();
 
-    // Dataset Search Functionality
-    const { ipcRenderer } = require('electron');
-    const fs = require('fs');
-    const path = require('path');
-    let datasetsCatalog = [];
+    // Dataset Search Functionality (secure - no Node.js require())
     let allDatasets = [];
 
-    // Load datasets catalog
-    function loadDatasetsCatalog() {
+    // Load datasets via the Flask backend API
+    async function loadDatasets() {
       try {
-        const catalogPath = path.join(__dirname, 'datasets', 'datasets_catalog.json');
-        const catalogData = fs.readFileSync(catalogPath, 'utf8');
-        datasetsCatalog = JSON.parse(catalogData).datasets || [];
+        const res = await fetch('http://localhost:5000/api/datasets');
+        if (res.ok) {
+          const data = await res.json();
+          allDatasets = data.datasets || [];
+        }
       } catch (error) {
-        console.error('Error loading datasets catalog:', error);
-        datasetsCatalog = [];
+        console.warn('[Datasets] Backend not ready, search empty:', error.message);
+        allDatasets = [];
       }
     }
+    loadDatasets();
 
-    // Scan datasets folder for actual files
-    function scanDatasetsFolder() {
-      try {
-        const datasetsFolder = path.join(__dirname, 'datasets');
-        const files = fs.readdirSync(datasetsFolder);
-        
-        const dataFiles = files.filter(file => {
-          const ext = path.extname(file).toLowerCase();
-          return (ext === '.csv' || ext === '.xlsx' || ext === '.xls') && 
-                 file !== 'datasets_catalog.json';
-        });
-
-        // Create a map of catalog entries by filename
-        const catalogMap = new Map();
-        datasetsCatalog.forEach(dataset => {
-          catalogMap.set(dataset.filename, dataset);
-        });
-
-        // Combine catalog entries with discovered files
-        allDatasets = dataFiles.map(filename => {
-          if (catalogMap.has(filename)) {
-            return catalogMap.get(filename);
-          } else {
-            // Auto-generate entry for files not in catalog
-            const name = path.basename(filename, path.extname(filename))
-              .replace(/[_-]/g, ' ')
-              .replace(/\b\w/g, l => l.toUpperCase());
-            
-            // Determine category from filename
-            let category = 'business';
-            const lowerFilename = filename.toLowerCase();
-            if (lowerFilename.includes('healthcare') || lowerFilename.includes('health') || lowerFilename.includes('medical')) {
-              category = 'healthcare';
-            } else if (lowerFilename.includes('finance') || lowerFilename.includes('financial')) {
-              category = 'finance';
-            }
-
-            return {
-              id: filename.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase(),
-              filename: filename,
-              name: name,
-              category: category,
-              description: `Dataset file: ${filename}`,
-              keywords: [category, ...filename.split(/[_\s.-]+/).filter(w => w.length > 2).map(w => w.toLowerCase())],
-              rows: 0,
-              columns: 0,
-              features: [],
-              use_cases: []
-            };
-          }
-        });
-
-        console.log('Loaded datasets:', allDatasets.length);
-      } catch (error) {
-        console.error('Error scanning datasets folder:', error);
-        // Fallback to catalog only
-        allDatasets = datasetsCatalog;
-      }
-    }
-
-    // Initialize datasets on load
-    loadDatasetsCatalog();
-    scanDatasetsFolder();
-
-    // Search functionality
     const searchInput = document.getElementById('datasetSearchInput');
     const searchResults = document.getElementById('datasetSearchResults');
 
     searchInput.addEventListener('input', function(e) {
       const query = e.target.value.toLowerCase().trim();
-      
-      if (query.length < 2) {
-        searchResults.style.display = 'none';
-        return;
-      }
-
-      // Re-scan folder to pick up any newly added files
-      scanDatasetsFolder();
-
-      // Search datasets (search in filename, name, description, category, and keywords)
-      const matchingDatasets = allDatasets.filter(dataset => {
-        const allText = [
-          dataset.filename,
-          dataset.name,
-          dataset.description || '',
-          dataset.category || '',
-          ...(dataset.keywords || [])
-        ].join(' ').toLowerCase();
-        
-        return allText.includes(query);
+      if (query.length < 2) { searchResults.style.display = 'none'; return; }
+      const matched = allDatasets.filter(d => {
+        const t = [d.filename||'',d.name||'',d.description||'',d.category||'',...(d.keywords||[])].join(' ').toLowerCase();
+        return t.includes(query);
       });
-
-      if (matchingDatasets.length > 0) {
-        displaySearchResults(matchingDatasets);
-        searchResults.style.display = 'block';
-      } else {
-        displayNoResults();
-        searchResults.style.display = 'block';
-      }
+      matched.length > 0 ? displaySearchResults(matched) : displayNoResults();
+      searchResults.style.display = 'block';
     });
 
-    // Hide results when clicking outside
     document.addEventListener('click', function(e) {
-      if (!searchInput.contains(e.target) && !searchResults.contains(e.target)) {
-        searchResults.style.display = 'none';
-      }
+      if (!searchInput.contains(e.target) && !searchResults.contains(e.target)) searchResults.style.display = 'none';
     });
 
     function displaySearchResults(datasets) {
-      searchResults.innerHTML = datasets.map(dataset => `
-        <div style="padding: 16px; border-bottom: 1px solid var(--divider); cursor: pointer; transition: background 0.2s;" 
-             onmouseover="this.style.background='var(--surface-2)'" 
-             onmouseout="this.style.background='var(--surface)'"
-             onclick="downloadDataset('${dataset.filename}')">
-          <div style="display: flex; align-items: center; gap: 12px;">
-            <div style="width: 40px; height: 40px; background: rgba(108,99,255,0.1); border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 20px;">
-              📊
-            </div>
-            <div style="flex: 1;">
-              <h4 style="margin: 0 0 4px 0; color: var(--muted); font-size: 14px; font-weight: 600;">${dataset.name}</h4>
-              <p style="margin: 0; color: var(--muted-2); font-size: 12px; line-height: 1.4;">${dataset.description}</p>
-              <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
-                ${dataset.keywords.slice(0, 3).map(k => `<span style="background: rgba(108,99,255,0.1); color: var(--primary); padding: 2px 8px; border-radius: 4px; font-size: 10px;">${k}</span>`).join('')}
-              </div>
-            </div>
-            <button class="btn primary" style="padding: 6px 16px; font-size: 12px;" onclick="event.stopPropagation(); downloadDataset('${dataset.filename}')">
-              📥 Download
-            </button>
-          </div>
-        </div>
-      `).join('');
-    }
-
-    function displayNoResults() {
-      searchResults.innerHTML = `
-        <div style="padding: 24px; text-align: center; color: var(--muted-2);">
-          <div style="font-size: 32px; margin-bottom: 8px;">🔍</div>
-          <p style="margin: 0;">No datasets found matching your search</p>
-        </div>
-      `;
-    }
-
-    function downloadDataset(filename) {
-      // Use ipcRenderer to communicate with main process
-      ipcRenderer.invoke('show-save-dialog', {
-        title: 'Save Dataset',
-        defaultPath: filename,
-        filters: [
-          { name: 'CSV Files', extensions: ['csv'] },
-          { name: 'Excel Files', extensions: ['xlsx', 'xls'] },
-          { name: 'All Files', extensions: ['*'] }
-        ]
-      }).then(result => {
-        if (!result.canceled && result.filePath) {
-          const sourcePath = path.join(__dirname, 'datasets', filename);
-          try {
-            // Check if file exists
-            if (!fs.existsSync(sourcePath)) {
-              alert('Error: Dataset file not found: ' + filename);
-              return;
-            }
-            fs.copyFileSync(sourcePath, result.filePath);
-            alert('Dataset downloaded successfully!');
-          } catch (error) {
-            console.error('Download error:', error);
-            alert('Error downloading dataset: ' + error.message);
-          }
-        }
-      }).catch(error => {
-        console.error('IPC error:', error);
-        alert('Error: ' + error.message);
+      searchResults.innerHTML = '';
+      datasets.forEach(function(d) {
+        var item = document.createElement('div');
+        item.style.cssText = 'padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.05);cursor:pointer;transition:background .15s';
+        item.addEventListener('mouseover', function() { item.style.background = 'rgba(255,255,255,0.03)'; });
+        item.addEventListener('mouseout',  function() { item.style.background = ''; });
+        item.addEventListener('click',     function() { downloadDataset(d.filename); });
+        var inner = document.createElement('div');
+        inner.style.cssText = 'display:flex;align-items:center;gap:12px';
+        var icon = document.createElement('div');
+        icon.style.cssText = 'width:36px;height:36px;background:rgba(108,99,255,0.12);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:18px';
+        icon.textContent = String.fromCodePoint(128202);
+        var info = document.createElement('div');
+        info.style.cssText = 'flex:1;min-width:0';
+        var name = document.createElement('div');
+        name.style.cssText = 'font-weight:600;font-size:13px;color:var(--muted);margin-bottom:2px';
+        name.textContent = d.name || d.filename;
+        var cat  = document.createElement('div');
+        cat.style.cssText = 'font-size:11.5px;color:var(--muted-2)';
+        cat.textContent = (d.category || '') + (d.description ? ' — ' + d.description : '');
+        info.appendChild(name);
+        info.appendChild(cat);
+        var btn = document.createElement('button');
+        btn.className = 'btn primary';
+        btn.style.cssText = 'padding:6px 14px;font-size:12px;flex-shrink:0';
+        btn.textContent = 'Use Dataset';
+        btn.addEventListener('click', function(e) { e.stopPropagation(); downloadDataset(d.filename); });
+        inner.appendChild(icon);
+        inner.appendChild(info);
+        inner.appendChild(btn);
+        item.appendChild(inner);
+        searchResults.appendChild(item);
       });
     }
 
-    // Make downloadDataset available globally
-    window.downloadDataset = downloadDataset;
-  </script>
+    function displayNoResults() {
+      searchResults.innerHTML = '<div style="padding:24px;text-align:center;color:var(--muted-2)"><div style="font-size:32px;margin-bottom:8px">&#128269;</div><p style="margin:0">No datasets found</p></div>';
+    }
+
+    async function downloadDataset(filename) {
+      try {
+        localStorage.setItem('preloadedDataset', filename);
+        window.location.href = 'analysis.html';
+      } catch (error) {
+        if (window.DataWhizUI) DataWhizUI.error('Error: ' + error.message);
+      }
+    }
+
+    // Navigation helpers
+    function launchAnalysis() { window.location.href = 'analysis.html'; }
+    function uploadData() { window.location.href = 'upload.html'; }
+    function openAnalysisPage() { window.location.href = 'analysis.html'; }
+    function openMLPage() { window.location.href = 'machine-learning-info.html'; }
+    function openSettingsPage() { window.location.href = 'settings.html'; }
+    function openTutorials() { window.location.href = 'tutorials.html'; }
+
+    window.downloadDataset = downloadDataset;</script>
 </body>
 </html>

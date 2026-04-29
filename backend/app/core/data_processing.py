@@ -9,7 +9,7 @@ def load_data_file(filepath):
     """Load data file based on file extension"""
     try:
         if filepath.endswith('.csv'):
-            return pd.read_csv(filepath)
+            return pd.read_csv(filepath, on_bad_lines='skip', low_memory=False)
         elif filepath.endswith('.xlsx'):
             return pd.read_excel(filepath)
         elif filepath.endswith('.json'):
@@ -54,7 +54,7 @@ def analyze_uploaded_file(filepath):
     try:
         # Determine file type and load accordingly
         if filepath.endswith('.csv'):
-            df = pd.read_csv(filepath)
+            df = pd.read_csv(filepath, on_bad_lines='skip', low_memory=False)
         elif filepath.endswith('.xlsx'):
             df = pd.read_excel(filepath)
         elif filepath.endswith('.json'):

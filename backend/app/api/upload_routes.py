@@ -14,12 +14,21 @@ upload_bp = Blueprint('upload', __name__)
 def upload_files():
     """Handle multiple file uploads and merge them"""
     try:
+        print("[UPLOAD] === Upload request received ===")
+        print(f"[UPLOAD] Content-Type: {request.content_type}")
+        print(f"[UPLOAD] Content-Length: {request.content_length}")
+        print(f"[UPLOAD] Files in request: {list(request.files.keys())}")
+        
         if 'files' not in request.files:
-            return jsonify({'error': 'No files provided'}), 400
+            print("[UPLOAD ERROR] 'files' key not found in request.files")
+            print(f"[UPLOAD ERROR] Available keys: {list(request.files.keys())}")
+            return jsonify({'error': 'No files provided. Make sure you are sending files with the key "files".'}), 400
         
         files = request.files.getlist('files')
+        print(f"[UPLOAD] Number of files: {len(files)}")
         
         if not files or all(file.filename == '' for file in files):
+            print("[UPLOAD ERROR] No files selected or all filenames are empty")
             return jsonify({'error': 'No files selected'}), 400
         
         # Validate file count
@@ -31,26 +40,99 @@ def upload_files():
         
         uploaded_files = []
         dataframes = []
+        load_errors = []
         
         # Process each file
         for file in files:
             if file and file.filename:
+                original_name = file.filename
                 filename = secure_filename(file.filename)
-                filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], filename)
-                file.save(filepath)
+                print(f"[UPLOAD] Processing: '{original_name}' -> '{filename}'")
                 
-                # Load the data
-                df = load_data_file(filepath)
-                if df is not None:
+                # Handle case where secure_filename strips everything
+                if not filename or filename == '':
+                    filename = f"upload_{int(pd.Timestamp.now().timestamp())}.csv"
+                    print(f"[UPLOAD] Filename was empty after sanitization, using: {filename}")
+                
+                filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], filename)
+                print(f"[UPLOAD] Saving to: {filepath}")
+                
+                # Ensure upload dir exists
+                os.makedirs(current_app.config['UPLOAD_FOLDER'], exist_ok=True)
+                
+                file.save(filepath)
+                file_size = os.path.getsize(filepath)
+                print(f"[UPLOAD] File saved. Size: {file_size / (1024*1024):.2f} MB")
+                
+                # Load the data with multiple fallback strategies
+                df = None
+                ext = os.path.splitext(filename)[1].lower()
+                
+                # Strategy 1: Try based on extension
+                if ext == '.csv':
+                    for encoding in ['utf-8', 'latin-1', 'cp1252', 'iso-8859-1']:
+                        try:
+                            df = pd.read_csv(filepath, encoding=encoding, on_bad_lines='skip', low_memory=False)
+                            print(f"[UPLOAD] CSV loaded with {encoding}: {df.shape}")
+                            break
+                        except Exception as e:
+                            print(f"[UPLOAD] CSV failed with {encoding}: {e}")
+                            continue
+                    
+                    # If CSV fails, try as Excel (file might be misnamed)
+                    if df is None:
+                        try:
+                            df = pd.read_excel(filepath)
+                            print(f"[UPLOAD] Loaded as Excel (was .csv): {df.shape}")
+                        except:
+                            pass
+                            
+                elif ext in ['.xlsx', '.xls']:
+                    try:
+                        df = pd.read_excel(filepath)
+                        print(f"[UPLOAD] Excel loaded: {df.shape}")
+                    except Exception as e:
+                        print(f"[UPLOAD] Excel failed: {e}")
+                        # Try as CSV
+                        try:
+                            df = pd.read_csv(filepath, on_bad_lines='skip', low_memory=False)
+                            print(f"[UPLOAD] Loaded as CSV (was Excel ext): {df.shape}")
+                        except:
+                            pass
+                            
+                elif ext == '.json':
+                    try:
+                        df = pd.read_json(filepath)
+                        print(f"[UPLOAD] JSON loaded: {df.shape}")
+                    except Exception as e:
+                        print(f"[UPLOAD] JSON failed: {e}")
+                else:
+                    # Try CSV as default
+                    try:
+                        df = pd.read_csv(filepath, on_bad_lines='skip', low_memory=False)
+                        print(f"[UPLOAD] Unknown ext, loaded as CSV: {df.shape}")
+                    except:
+                        pass
+                
+                if df is not None and len(df) > 0:
                     dataframes.append(df)
                     uploaded_files.append({
                         'filename': filename,
                         'rows': len(df),
                         'columns': len(df.columns)
                     })
+                    print(f"[UPLOAD SUCCESS] {filename}: {len(df)} rows, {len(df.columns)} cols")
+                else:
+                    error_msg = f"Could not load '{original_name}' - file may be corrupt or in an unsupported format"
+                    load_errors.append(error_msg)
+                    print(f"[UPLOAD ERROR] {error_msg}")
         
         if not dataframes:
-            return jsonify({'error': 'No valid data files found'}), 400
+            error_detail = 'No valid data files found.'
+            if load_errors:
+                error_detail += ' Errors: ' + '; '.join(load_errors)
+            print(f"[UPLOAD ERROR] {error_detail}")
+            return jsonify({'error': error_detail}), 400
         
         # Merge all dataframes
         merged_data = merge_dataframes(dataframes)
@@ -62,18 +144,16 @@ def upload_files():
         # Ensure the upload folder exists
         os.makedirs(current_app.config['UPLOAD_FOLDER'], exist_ok=True)
         
-        print(f"[INFO] Saving merged data to: {merged_filepath}")
-        print(f"[INFO] Path length: {len(merged_filepath)} characters")
+        print(f"[UPLOAD] Saving merged data to: {merged_filepath}")
+        print(f"[UPLOAD] Merged shape: {merged_data.shape}")
         
         # Use utf-8-sig for better Windows compatibility
         try:
             merged_data.to_csv(merged_filepath, index=False, encoding='utf-8-sig', lineterminator='\n')
-            print("[SUCCESS] Merged data saved successfully")
+            print("[UPLOAD SUCCESS] Merged data saved successfully")
         except Exception as csv_error:
-            # If that fails, try without specifying encoding
-            print(f"[ERROR] Failed to save CSV: {csv_error}")
-            print(f"[ERROR] Filepath: {merged_filepath}")
-            raise  # Re-raise the error so it's properly reported
+            print(f"[UPLOAD ERROR] Failed to save CSV: {csv_error}")
+            raise
         
         # Get simple preview data (first 50 rows) - just convert to basic format
         preview_data = []
@@ -81,12 +161,13 @@ def upload_files():
             row = {}
             for col in merged_data.columns:
                 value = merged_data.iloc[i][col]
-                # Convert NaN to None for JSON, keep everything else as-is
                 if pd.isna(value):
                     row[col] = None
                 else:
-                    row[col] = str(value)  # Convert to string to avoid JSON issues
+                    row[col] = str(value)
             preview_data.append(row)
+        
+        print(f"[UPLOAD SUCCESS] Upload complete! {len(uploaded_files)} files, {len(merged_data)} total rows")
         
         return jsonify({
             'success': True,
@@ -102,7 +183,11 @@ def upload_files():
         })
         
     except Exception as e:
+        import traceback
+        traceback.print_exc()
+        print(f"[UPLOAD CRITICAL ERROR] {str(e)}")
         return jsonify({'error': str(e)}), 500
+
 
 @upload_bp.route('/api/preview/<filename>', methods=['GET'])
 def get_preview(filename):
@@ -154,10 +239,12 @@ def get_data(filename):
         if df is None:
             return jsonify({'error': 'Could not load file'}), 400
         
-        # Convert to JSON - handle NaN values properly
-        # Replace NaN values with None for JSON serialization
+        # Handle pagination / limits so the browser doesn't crash on 500k+ row datasets
+        limit = request.args.get('limit', default=1000, type=int)
+        
+        # Convert to JSON - limit rows to prevent massive payload overloads
         df_clean = df.fillna('N/A')
-        data = df_clean.to_dict('records')
+        data = df_clean.head(limit).to_dict('records')
         
         return jsonify({
             'success': True,

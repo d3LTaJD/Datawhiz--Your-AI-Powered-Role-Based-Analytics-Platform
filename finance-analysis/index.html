@@ -5,6 +5,9 @@
   <title>DataWhiz - Finance Analysis</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../styles/theme.css">
+  <script src="https://cdn.plot.ly/plotly-2.26.0.min.js"></script>
+  <script src="../plotly-visualization-handler.js"></script>
+  <script src="../visualization-handler.js"></script>
   <style>
     .back-button {
       position: fixed;
@@ -36,8 +39,10 @@
       margin-top: 4px;
     }
   </style>
+  <link rel="stylesheet" href="../styles/ui-utils.css">
 </head>
 <body>
+  <script src="../js/ui-utils.js"></script>
   <a href="../analysis.html" class="back-button">← Back to Analysis Types</a>
   <div class="app">
     <aside class="sidebar">
@@ -61,18 +66,1597 @@
         <div style="width:20px;"></div>
         <div class="search"><input placeholder="Search financial data..." /></div>
         <div style="width:20px;"></div>
+        <button class="btn ghost" onclick="toggleConsole()" title="Toggle Console">📟 Console</button>
         <button class="btn ghost">🌙 Toggle Theme</button>
       </header>
       
       <section class="content">
         <div class="container">
+          <!-- Data Information Card -->
+          <div class="card" id="dataInfoCard" style="margin-bottom: 24px;">
+            <h3 style="margin-bottom: 16px; color: var(--muted);">📊 Your Financial Dataset</h3>
+            <div id="dataStats" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">
+              <!-- Stats will be populated by JavaScript -->
+            </div>
+          </div>
+
+          <!-- Finance Analysis Options -->
           <div class="card">
-            <h1>Finance & Market Analysis Dashboard</h1>
-            <p>Welcome to your financial analytics workspace. Upload your financial data to get started.</p>
+            <h1>Finance & Market Analysis</h1>
+            <p>Select the type of financial analysis you want to perform on your data.</p>
+            
+            <div style="margin-top: 30px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px;">
+              <div style="padding: 24px; background: rgba(108,99,255,0.1); border-radius: 12px; border: 1px solid rgba(108,99,255,0.2); cursor: pointer;" 
+                   onclick="runFinanceAnalysis('portfolio')">
+                <h4 style="color: var(--primary); margin-bottom: 12px;">📊 Portfolio Analysis</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Analyze portfolio performance with Sharpe ratio, Sortino ratio, maximum drawdown, and asset allocation.
+                </p>
+                <button class="btn primary" style="width: 100%;">Run Portfolio Analysis</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(16,185,129,0.1); border-radius: 12px; border: 1px solid rgba(16,185,129,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('risk')">
+                <h4 style="color: var(--accent); margin-bottom: 12px;">⚠️ Risk Assessment</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Calculate Value at Risk (VaR), Conditional VaR (CVaR), Beta, and volatility metrics.
+                </p>
+                <button class="btn primary" style="width: 100%; background: var(--accent);">Run Risk Analysis</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(245,158,11,0.1); border-radius: 12px; border: 1px solid rgba(245,158,11,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('technical')">
+                <h4 style="color: var(--warn); margin-bottom: 12px;">📈 Technical Indicators</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Calculate moving averages, MACD, RSI, Bollinger Bands, and other technical indicators.
+                </p>
+                <button class="btn primary" style="width: 100%; background: var(--warn);">Calculate Indicators</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(167,139,250,0.1); border-radius: 12px; border: 1px solid rgba(167,139,250,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('forecast')">
+                <h4 style="color: #a78bfa; margin-bottom: 12px;">🔮 Forecasting</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Forecast future values using ARIMA, Prophet, or LSTM neural networks.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #a78bfa;">Run Forecasting</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(88,166,255,0.1); border-radius: 12px; border: 1px solid rgba(88,166,255,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('allocation')">
+                <h4 style="color: #58a6ff; margin-bottom: 12px;">📊 Asset Allocation</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Visualize portfolio asset allocation with pie charts and breakdowns.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #58a6ff;">View Allocation</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(139,92,246,0.1); border-radius: 12px; border: 1px solid rgba(139,92,246,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('correlation')">
+                <h4 style="color: #8b5cf6; margin-bottom: 12px;">🔗 Correlation Matrix</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Analyze correlations between assets with interactive heatmaps.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #8b5cf6;">View Correlations</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(236,72,153,0.1); border-radius: 12px; border: 1px solid rgba(236,72,153,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('ratios')">
+                <h4 style="color: #ec4899; margin-bottom: 12px;">📈 Financial Ratios</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Calculate ROE, ROA, P/E, P/B, margins, and other financial ratios.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #ec4899;">Calculate Ratios</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(34,197,94,0.1); border-radius: 12px; border: 1px solid rgba(34,197,94,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('backtest')">
+                <h4 style="color: #22c55e; margin-bottom: 12px;">🔄 Backtesting</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Test trading strategies with historical data. Buy & Hold, Moving Average, Momentum.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #22c55e;">Run Backtest</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(59,130,246,0.1); border-radius: 12px; border: 1px solid rgba(59,130,246,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('signals')">
+                <h4 style="color: #3b82f6; margin-bottom: 12px;">📡 Trading Signals</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Generate buy/sell signals using RSI, MACD, or Bollinger Bands strategies.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #3b82f6;">Get Signals</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(168,85,247,0.1); border-radius: 12px; border: 1px solid rgba(168,85,247,0.2); cursor: pointer;"
+                   onclick="showPositionSizing()">
+                <h4 style="color: #a855f7; margin-bottom: 12px;">💼 Position Sizing</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Calculate optimal position size based on risk management rules.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #a855f7;">Calculate Size</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(249,115,22,0.1); border-radius: 12px; border: 1px solid rgba(249,115,22,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('optimization')">
+                <h4 style="color: #f97316; margin-bottom: 12px;">⚡ Portfolio Optimization</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Optimize portfolio using Modern Portfolio Theory and Efficient Frontier.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #f97316;">Optimize Portfolio</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(14,165,233,0.1); border-radius: 12px; border: 1px solid rgba(14,165,233,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('garch')">
+                <h4 style="color: #0ea5e9; margin-bottom: 12px;">📊 GARCH Volatility</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Forecast volatility using GARCH models for risk management.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #0ea5e9;">Forecast Volatility</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(217,70,239,0.1); border-radius: 12px; border: 1px solid rgba(217,70,239,0.2); cursor: pointer;"
+                   onclick="showBlackScholes()">
+                <h4 style="color: #d946ef; margin-bottom: 12px;">📈 Options Pricing</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Calculate option prices and Greeks using Black-Scholes model.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #d946ef;">Price Options</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(20,184,166,0.1); border-radius: 12px; border: 1px solid rgba(20,184,166,0.2); cursor: pointer;"
+                   onclick="runFinanceAnalysis('attribution')">
+                <h4 style="color: #14b8a6; margin-bottom: 12px;">📋 Performance Attribution</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Analyze which assets contribute most to portfolio performance.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #14b8a6;">Analyze Attribution</button>
+              </div>
+              
+              <div style="padding: 24px; background: rgba(99,102,241,0.1); border-radius: 12px; border: 1px solid rgba(99,102,241,0.2); cursor: pointer;"
+                   onclick="exportReport()">
+                <h4 style="color: #6366f1; margin-bottom: 12px;">💾 Export Report</h4>
+                <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 16px;">
+                  Export analysis results to CSV or Excel format.
+                </p>
+                <button class="btn primary" style="width: 100%; background: #6366f1;">Export Report</button>
+              </div>
+            </div>
+
+            <!-- Results Area -->
+            <div id="resultsArea" style="margin-top: 30px; display: none;">
+              <h3 style="color: var(--muted); margin-bottom: 20px;">Analysis Results</h3>
+              <div id="resultsContent" class="card">
+                <!-- Results will be displayed here -->
+              </div>
+            </div>
+
+            <!-- Console Panel -->
+            <div id="consolePanel" style="margin-top: 30px; display: none;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                <h3 style="color: var(--muted); margin: 0;">Console</h3>
+                <div>
+                  <button class="btn ghost" onclick="clearConsole()" style="margin-right: 8px;">Clear</button>
+                  <button class="btn ghost" onclick="toggleConsole()">Hide</button>
+                </div>
+              </div>
+              <div id="consoleContent" class="card" style="background: #0d1117; border: 1px solid var(--border); max-height: 300px; overflow-y: auto; font-family: 'Courier New', monospace; font-size: 0.85rem; padding: 16px;">
+                <!-- Console logs will appear here -->
+              </div>
+            </div>
           </div>
         </div>
       </section>
     </main>
   </div>
+
+  <!-- Modal for Option Pricing -->
+  <div id="optionModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 10000; align-items: center; justify-content: center;">
+    <div style="background: var(--card-bg); border-radius: 12px; padding: 24px; max-width: 500px; width: 90%; border: 1px solid var(--border);">
+      <h3 style="color: var(--text); margin-bottom: 20px;">Options Pricing Calculator</h3>
+      <form id="optionForm" onsubmit="handleOptionSubmit(event)">
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Spot Price ($)</label>
+          <input type="number" id="spotPrice" step="0.01" value="100" required style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+        </div>
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Strike Price ($)</label>
+          <input type="number" id="strikePrice" step="0.01" required style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+        </div>
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Time to Expiry (years)</label>
+          <input type="number" id="timeToExpiry" step="0.01" value="0.25" required style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+        </div>
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Volatility (e.g., 0.20 for 20%)</label>
+          <input type="number" id="volatility" step="0.01" value="0.20" required style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+        </div>
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Risk-Free Rate (e.g., 0.02 for 2%)</label>
+          <input type="number" id="riskFreeRate" step="0.01" value="0.02" required style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+        </div>
+        <div style="margin-bottom: 20px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Option Type</label>
+          <select id="optionType" required style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+            <option value="call">Call</option>
+            <option value="put">Put</option>
+          </select>
+        </div>
+        <div style="display: flex; gap: 12px;">
+          <button type="submit" class="btn primary" style="flex: 1;">Calculate</button>
+          <button type="button" class="btn ghost" onclick="closeOptionModal()" style="flex: 1;">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal for Position Sizing -->
+  <div id="positionModal" style="display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 10000; align-items: center; justify-content: center;">
+    <div style="background: var(--card-bg); border-radius: 12px; padding: 24px; max-width: 500px; width: 90%; border: 1px solid var(--border);">
+      <h3 style="color: var(--text); margin-bottom: 20px;">Position Sizing Calculator</h3>
+      <form id="positionForm" onsubmit="handlePositionSubmit(event)">
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Account Balance ($)</label>
+          <input type="number" id="accountBalance" step="0.01" value="10000" required style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+        </div>
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Entry Price ($)</label>
+          <input type="number" id="entryPrice" step="0.01" required style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+        </div>
+        <div style="margin-bottom: 16px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Stop Loss Price ($)</label>
+          <input type="number" id="stopLoss" step="0.01" required style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+        </div>
+        <div style="margin-bottom: 20px;">
+          <label style="display: block; color: var(--muted-2); margin-bottom: 8px; font-size: 0.9rem;">Target Price ($) - Optional</label>
+          <input type="number" id="targetPrice" step="0.01" style="width: 100%; padding: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; color: var(--text);">
+        </div>
+        <div style="display: flex; gap: 12px;">
+          <button type="submit" class="btn primary" style="flex: 1;">Calculate</button>
+          <button type="button" class="btn ghost" onclick="closePositionModal()" style="flex: 1;">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    // Get data from localStorage
+    const mergedData = JSON.parse(localStorage.getItem('mergedData') || '{}');
+    const mergedDataFile = localStorage.getItem('mergedDataFile');
+    
+    // Console functionality
+    function logToConsole(message, type = 'info') {
+      const consoleContent = document.getElementById('consoleContent');
+      const consolePanel = document.getElementById('consolePanel');
+      if (!consoleContent) return;
+      
+      const timestamp = new Date().toLocaleTimeString();
+      const colors = {
+        info: '#58a6ff',
+        error: '#f85149',
+        warn: '#d29922',
+        success: '#3fb950'
+      };
+      const color = colors[type] || colors.info;
+      
+      const logEntry = document.createElement('div');
+      logEntry.style.cssText = `color: ${color}; margin-bottom: 4px; word-break: break-word;`;
+      logEntry.innerHTML = `<span style="color: var(--muted-2);">[${timestamp}]</span> ${message}`;
+      consoleContent.appendChild(logEntry);
+      consoleContent.scrollTop = consoleContent.scrollHeight;
+      
+      // Show console panel if hidden
+      if (consolePanel && consolePanel.style.display === 'none') {
+        consolePanel.style.display = 'block';
+      }
+      
+      // Also log to browser console
+      if (type === 'error') console.error(message);
+      else if (type === 'warn') console.warn(message);
+      else console.log(message);
+    }
+
+    function clearConsole() {
+      const consoleContent = document.getElementById('consoleContent');
+      if (consoleContent) {
+        consoleContent.innerHTML = '';
+        logToConsole('Console cleared', 'info');
+      }
+    }
+
+    function toggleConsole() {
+      const consolePanel = document.getElementById('consolePanel');
+      if (consolePanel) {
+        consolePanel.style.display = consolePanel.style.display === 'none' ? 'block' : 'none';
+      }
+    }
+
+    // Data validation state
+    let dataValidation = null;
+    let allowedFeatures = [];
+
+    // Validate data on page load
+    async function validateDataset() {
+      const filename = mergedData.merged_file ? mergedData.merged_file.filename : mergedDataFile;
+      if (!filename) {
+        logToConsole('⚠️ No data file found for validation', 'warn');
+        return;
+      }
+
+      logToConsole('🔍 Validating dataset for financial analysis...', 'info');
+      
+      try {
+        const response = await fetch('http://localhost:5000/api/finance/validate-data', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: filename })
+        });
+
+        const result = await response.json();
+        
+        if (result.success && result.validation) {
+          dataValidation = result.validation;
+          allowedFeatures = result.validation.allowed_features || [];
+          
+          logToConsole(`📊 Validation result: ${result.validation.reason}`, 
+            result.validation.is_financial ? 'success' : 'warn');
+          
+          if (!result.validation.is_financial) {
+            logToConsole('⚠️ Advanced financial features are disabled for this dataset', 'warn');
+            logToConsole(`✅ Available features: ${allowedFeatures.join(', ')}`, 'info');
+            
+            // Show warning banner
+            showDataValidationWarning(result.validation);
+          } else {
+            logToConsole('✅ Dataset is suitable for financial analysis', 'success');
+          }
+          
+          // Update UI to disable unavailable features
+          updateFeatureAvailability();
+        }
+      } catch (error) {
+        logToConsole(`❌ Validation error: ${error.message}`, 'error');
+      }
+    }
+
+    function showDataValidationWarning(validation) {
+      const container = document.querySelector('.container');
+      if (!container) return;
+      
+      const warningBanner = document.createElement('div');
+      warningBanner.id = 'dataValidationWarning';
+      warningBanner.style.cssText = `
+        padding: 20px;
+        background: rgba(245,158,11,0.2);
+        border: 2px solid rgba(245,158,11,0.4);
+        border-radius: 12px;
+        margin-bottom: 24px;
+      `;
+      warningBanner.innerHTML = `
+        <div style="display: flex; align-items: start; gap: 12px;">
+          <div style="font-size: 1.5rem;">⚠️</div>
+          <div style="flex: 1;">
+            <h4 style="color: var(--warn); margin-bottom: 8px;">Dataset Not Suitable for Advanced Financial Analysis</h4>
+            <p style="color: var(--muted-2); margin-bottom: 12px; font-size: 0.9rem;">
+              ${validation.reason}
+            </p>
+            ${validation.is_survey_data ? `
+              <p style="color: var(--muted-2); margin-bottom: 8px; font-size: 0.85rem;">
+                <strong>Detected survey/ranking data.</strong> This dataset contains survey responses, not financial time-series data.
+                Advanced features like portfolio analysis, backtesting, forecasting, and technical indicators require:
+              </p>
+              <ul style="color: var(--muted-2); font-size: 0.85rem; margin-left: 20px; margin-bottom: 12px;">
+                <li>Date/Time column</li>
+                <li>Price/Close/Value columns (numeric, typically > 10)</li>
+                <li>Time-series structure</li>
+              </ul>
+            ` : ''}
+            <div style="background: rgba(0,0,0,0.2); padding: 12px; border-radius: 6px; margin-top: 12px;">
+              <p style="color: var(--muted-2); font-size: 0.85rem; margin-bottom: 4px;">
+                <strong>Available features:</strong> ${allowedFeatures.join(', ')}
+              </p>
+            </div>
+          </div>
+          <button onclick="this.parentElement.parentElement.remove()" 
+                  style="background: transparent; border: none; color: var(--muted-2); cursor: pointer; font-size: 1.2rem; padding: 4px 8px;">
+            ×
+          </button>
+        </div>
+      `;
+      
+      container.insertBefore(warningBanner, container.firstChild);
+    }
+
+    function updateFeatureAvailability() {
+      if (!dataValidation || dataValidation.is_financial) {
+        // All features available
+        return;
+      }
+
+      // Disable advanced features
+      const advancedFeatures = [
+        'portfolio', 'risk', 'technical', 'forecast', 'backtest', 
+        'signals', 'optimization', 'garch', 'attribution'
+      ];
+
+      advancedFeatures.forEach(feature => {
+        const cards = document.querySelectorAll(`[onclick*="${feature}"]`);
+        cards.forEach(card => {
+          if (!allowedFeatures.includes(feature + '_analysis') && 
+              !allowedFeatures.includes(feature)) {
+            card.style.opacity = '0.5';
+            card.style.cursor = 'not-allowed';
+            card.style.pointerEvents = 'none';
+            
+            // Add disabled indicator
+            const button = card.querySelector('button');
+            if (button) {
+              button.disabled = true;
+              button.textContent = '❌ Not Available';
+              button.style.background = 'var(--danger)';
+            }
+          }
+        });
+      });
+    }
+
+    // Initialize the page
+    document.addEventListener('DOMContentLoaded', function() {
+      logToConsole('💰 Finance Analysis page loaded', 'info');
+      logToConsole('📊 Merged data loaded', 'info');
+      
+      // Set analysis type in localStorage
+      if (mergedData.merged_file || mergedDataFile) {
+        localStorage.setItem('selectedAnalysisType', 'finance');
+        if (mergedData.merged_file) {
+          mergedData.analysis_type = 'finance';
+          localStorage.setItem('mergedData', JSON.stringify(mergedData));
+        }
+        logToConsole('📊 Set analysis type to finance', 'success');
+      }
+      
+      populateDataInfo();
+      
+      // Validate dataset
+      validateDataset();
+      
+      // Show console by default
+      const consolePanel = document.getElementById('consolePanel');
+      if (consolePanel) {
+        consolePanel.style.display = 'block';
+      }
+    });
+
+    function populateDataInfo() {
+      const statsContainer = document.getElementById('dataStats');
+      const dataInfoCard = document.getElementById('dataInfoCard');
+      
+      if (!mergedData.merged_file && !mergedDataFile) {
+        dataInfoCard.innerHTML = `
+          <div style="padding: 40px; text-align: center;">
+            <h3 style="color: var(--muted); margin-bottom: 16px;">No Data Found</h3>
+            <p style="color: var(--muted-2); margin-bottom: 24px;">
+              Please upload your financial data first.
+            </p>
+            <button class="btn primary" onclick="window.location.href='../upload.html'">
+              Go to Upload Page
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      const filename = mergedData.merged_file ? mergedData.merged_file.filename : mergedDataFile;
+      
+      statsContainer.innerHTML = `
+        <div style="text-align: center; padding: 20px; background: rgba(108,99,255,0.1); border-radius: 12px; border: 1px solid rgba(108,99,255,0.2);">
+          <div style="font-size: 1.5rem; font-weight: 700; color: var(--primary); margin-bottom: 4px;">
+            ${mergedData.merged_file ? mergedData.merged_file.total_rows.toLocaleString() : 'N/A'}
+          </div>
+          <div style="font-size: 0.9rem; color: var(--muted-2);">Total Rows</div>
+        </div>
+        <div style="text-align: center; padding: 20px; background: rgba(16,185,129,0.1); border-radius: 12px; border: 1px solid rgba(16,185,129,0.2);">
+          <div style="font-size: 1.5rem; font-weight: 700; color: var(--accent); margin-bottom: 4px;">
+            ${mergedData.merged_file ? mergedData.merged_file.total_columns : 'N/A'}
+          </div>
+          <div style="font-size: 0.9rem; color: var(--muted-2);">Total Columns</div>
+        </div>
+        <div style="text-align: center; padding: 20px; background: rgba(245,158,11,0.1); border-radius: 12px; border: 1px solid rgba(245,158,11,0.2);">
+          <div style="font-size: 1.5rem; font-weight: 700; color: var(--warn); margin-bottom: 4px;">Finance</div>
+          <div style="font-size: 0.9rem; color: var(--muted-2);">Analysis Type</div>
+        </div>
+        <div style="text-align: center; padding: 20px; background: rgba(167,139,250,0.1); border-radius: 12px; border: 1px solid rgba(167,139,250,0.2);">
+          <div style="font-size: 0.9rem; font-weight: 600; color: #a78bfa; margin-bottom: 4px; word-break: break-all;">
+            ${filename || 'No file'}
+          </div>
+          <div style="font-size: 0.9rem; color: var(--muted-2);">Data File</div>
+        </div>
+      `;
+    }
+
+    function runFinanceAnalysis(analysisType) {
+      // Check if feature is allowed
+      if (dataValidation && !dataValidation.is_financial) {
+        const featureMap = {
+          'portfolio': 'portfolio_analysis',
+          'risk': 'risk_analysis',
+          'technical': 'technical_indicators',
+          'forecast': 'forecast',
+          'backtest': 'backtest',
+          'signals': 'trading_signals',
+          'optimization': 'portfolio_optimization',
+          'garch': 'garch_volatility',
+          'attribution': 'performance_attribution'
+        };
+        
+        const featureName = featureMap[analysisType] || analysisType;
+        
+        if (!allowedFeatures.includes(featureName)) {
+          logToConsole(`❌ ${analysisType} analysis is not available for this dataset type`, 'error');
+          alert(`This feature is not available for your dataset.\n\n${dataValidation.reason}\n\nAvailable features: ${allowedFeatures.join(', ')}`);
+          return;
+        }
+      }
+      
+      // Get filename - prioritize cleaned/transformed file
+      let filename = mergedData.merged_file ? mergedData.merged_file.filename : mergedDataFile;
+      
+      // Check if we have a cleaned or transformed file
+      if (!filename || (!filename.includes('cleaned_') && !filename.includes('transformed_'))) {
+        // Try to get from localStorage
+        filename = localStorage.getItem('mergedDataFile') || filename;
+      }
+      
+      logToConsole(`[Finance Analysis] Starting ${analysisType} analysis`, 'info');
+      logToConsole(`[Finance Analysis] Using file: ${filename}`, 'info');
+      
+      if (!filename) {
+        logToConsole('❌ No data file found. Please upload data first.', 'error');
+        alert('No data file found. Please upload data first.');
+        return;
+      }
+
+      const resultsArea = document.getElementById('resultsArea');
+      const resultsContent = document.getElementById('resultsContent');
+      
+      resultsArea.style.display = 'block';
+      resultsContent.innerHTML = '<div style="padding: 40px; text-align: center;"><div class="spinner" style="border: 4px solid var(--border); border-top: 4px solid var(--primary); border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin: 0 auto 20px;"></div><p style="color: var(--muted-2);">Running ' + analysisType + ' analysis...</p></div>';
+      
+      let endpoint = '';
+      let requestData = { filename: filename };
+      
+      switch(analysisType) {
+        case 'portfolio':
+          endpoint = 'http://localhost:5000/api/finance/portfolio-analysis';
+          break;
+        case 'risk':
+          endpoint = 'http://localhost:5000/api/finance/risk-analysis';
+          break;
+        case 'technical':
+          endpoint = 'http://localhost:5000/api/finance/technical-indicators';
+          break;
+        case 'forecast':
+          endpoint = 'http://localhost:5000/api/finance/forecast';
+          requestData.model_type = 'prophet';
+          requestData.periods = 30;
+          // Auto-detect time and value columns (will be done in backend if not provided)
+          break;
+        case 'allocation':
+          endpoint = 'http://localhost:5000/api/finance/asset-allocation';
+          break;
+        case 'correlation':
+          endpoint = 'http://localhost:5000/api/finance/correlation-matrix';
+          break;
+        case 'ratios':
+          endpoint = 'http://localhost:5000/api/finance/financial-ratios';
+          break;
+        case 'backtest':
+          endpoint = 'http://localhost:5000/api/finance/backtest';
+          requestData.strategy = 'moving_average';
+          requestData.initial_capital = 10000;
+          break;
+        case 'signals':
+          endpoint = 'http://localhost:5000/api/finance/trading-signals';
+          requestData.signal_type = 'rsi';
+          logToConsole('📡 Generating trading signals using RSI strategy', 'info');
+          break;
+        case 'optimization':
+          endpoint = 'http://localhost:5000/api/finance/portfolio-optimization';
+          requestData.risk_free_rate = 0.02;
+          break;
+        case 'garch':
+          endpoint = 'http://localhost:5000/api/finance/garch-volatility';
+          requestData.forecast_periods = 30;
+          logToConsole('📊 GARCH volatility requires at least 50 data points', 'warn');
+          break;
+        case 'attribution':
+          endpoint = 'http://localhost:5000/api/finance/performance-attribution';
+          break;
+        default:
+          alert('Unknown analysis type');
+          return;
+      }
+      
+      logToConsole(`[Finance] Calling endpoint: ${endpoint}`, 'info');
+      logToConsole(`[Finance] Request data: ${JSON.stringify(requestData)}`, 'info');
+      
+      fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(requestData)
+      })
+      .then(response => {
+        logToConsole(`[Finance] Response status: ${response.status}`, 'info');
+        if (!response.ok) {
+          return response.json().then(err => {
+            const errorMsg = err.error || `HTTP ${response.status}: ${response.statusText}`;
+            logToConsole(`[Finance] Error: ${errorMsg}`, 'error');
+            throw new Error(errorMsg);
+          });
+        }
+        return response.json();
+      })
+      .then(data => {
+        logToConsole(`[Finance] Analysis response received for ${analysisType}`, 'success');
+        if (data.success || data.forecast || data.metrics || data.indicators || data.allocation || data.correlation_matrix || data.ratios || data.strategy || data.signals || data.optimal_portfolio || data.historical_volatility || data.attribution) {
+          displayFinanceResults(analysisType, data);
+        } else if (data.warning) {
+          // Show warning with data info
+          resultsContent.innerHTML = `
+            <div style="padding: 20px; background: rgba(245,158,11,0.2); border-radius: 8px; border: 1px solid rgba(245,158,11,0.4);">
+              <h4 style="color: var(--warn); margin-bottom: 10px;">⚠️ Data Not Suitable for Financial Analysis</h4>
+              <p style="color: var(--muted-2); margin-bottom: 16px;">${data.error || 'Your data appears to be survey/rating data, not financial time series.'}</p>
+              ${data.data_info ? `
+                <div style="background: rgba(0,0,0,0.2); padding: 12px; border-radius: 6px; margin-top: 12px;">
+                  <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 8px;"><strong>Data Info:</strong></p>
+                  <p style="color: var(--muted-2); font-size: 0.85rem;">Range: ${data.data_info.range.toFixed(2)}</p>
+                  <p style="color: var(--muted-2); font-size: 0.85rem;">Mean: ${data.data_info.mean.toFixed(2)}</p>
+                  <p style="color: var(--muted-2); font-size: 0.85rem; margin-top: 8px;">Sample values: ${data.data_info.sample_values.slice(0, 5).join(', ')}...</p>
+                </div>
+                <div style="margin-top: 16px; padding: 12px; background: rgba(108,99,255,0.1); border-radius: 6px;">
+                  <p style="color: var(--muted-2); font-size: 0.9rem;"><strong>For Financial Analysis, you need:</strong></p>
+                  <ul style="color: var(--muted-2); font-size: 0.85rem; margin-top: 8px; padding-left: 20px;">
+                    <li>Date/Time column</li>
+                    <li>Price/Close/Value columns (numeric, typically > 10)</li>
+                    <li>Volume column (optional)</li>
+                    <li>Time series data (not survey responses)</li>
+                  </ul>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        } else {
+          resultsContent.innerHTML = `
+            <div style="padding: 20px; background: rgba(239,68,68,0.1); border-radius: 8px; border: 1px solid rgba(239,68,68,0.2);">
+              <h4 style="color: var(--danger); margin-bottom: 10px;">Analysis Error</h4>
+              <p style="color: var(--muted-2);">${data.error || 'Unknown error occurred'}</p>
+            </div>
+          `;
+        }
+      })
+      .catch(error => {
+        logToConsole(`[Finance] Analysis error: ${error.message}`, 'error');
+        logToConsole(`[Finance] Endpoint: ${endpoint}`, 'error');
+        logToConsole(`[Finance] Analysis Type: ${analysisType}`, 'error');
+        
+        let errorMessage = error.message || 'Unknown error occurred';
+        let errorDetails = '';
+        
+        if (errorMessage.includes('Failed to fetch') || errorMessage.includes('NetworkError')) {
+          errorDetails = 'Make sure the backend server is running on http://localhost:5000';
+        } else if (errorMessage.includes('File not found')) {
+          errorDetails = 'The data file was not found. Please ensure data was uploaded and cleaned successfully.';
+        } else if (errorMessage.includes('No numeric columns')) {
+          errorDetails = 'Your data does not contain numeric columns suitable for this analysis.';
+        } else {
+          errorDetails = `Error: ${errorMessage}`;
+        }
+        
+        resultsContent.innerHTML = `
+          <div style="padding: 20px; background: rgba(239,68,68,0.1); border-radius: 8px; border: 1px solid rgba(239,68,68,0.2);">
+            <h4 style="color: var(--danger); margin-bottom: 10px;">❌ Analysis Failed</h4>
+            <p style="color: var(--muted-2); margin-bottom: 8px;"><strong>Analysis Type:</strong> ${analysisType}</p>
+            <p style="color: var(--muted-2); margin-bottom: 8px;"><strong>Endpoint:</strong> ${endpoint}</p>
+            <p style="color: var(--muted-2); margin-bottom: 12px;"><strong>Error:</strong> ${errorDetails}</p>
+            <details style="margin-top: 12px;">
+              <summary style="color: var(--muted-2); cursor: pointer; font-size: 0.9rem;">Show technical details</summary>
+              <pre style="background: rgba(0,0,0,0.2); padding: 12px; border-radius: 6px; margin-top: 8px; font-size: 0.8rem; overflow-x: auto; color: var(--muted-2);">${error.stack || errorMessage}</pre>
+            </details>
+          </div>
+        `;
+      });
+    }
+
+    function displayFinanceResults(analysisType, data) {
+      const resultsContent = document.getElementById('resultsContent');
+      let html = `<h3 style="color: var(--muted); margin-bottom: 20px;">${analysisType.charAt(0).toUpperCase() + analysisType.slice(1)} Analysis Results</h3>`;
+      
+      if (analysisType === 'portfolio' && data.metrics) {
+        // Check for warnings
+        if (data.warning || Math.abs(data.metrics.sharpe_ratio) > 100) {
+          html += `
+            <div style="padding: 16px; background: rgba(245,158,11,0.2); border-radius: 8px; border: 1px solid rgba(245,158,11,0.4); margin-bottom: 20px;">
+              <strong style="color: var(--warn);">⚠️ Warning:</strong>
+              <p style="color: var(--muted-2); margin-top: 8px; font-size: 0.9rem;">
+                ${data.metrics.warning || 'Results appear unrealistic. Your data may not be suitable for financial portfolio analysis. Financial analysis requires time series price data, not survey/rating data.'}
+              </p>
+            </div>
+          `;
+        }
+        
+        html += `
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-bottom: 24px;">
+            <div style="padding: 16px; background: rgba(108,99,255,0.1); border-radius: 8px;">
+              <div style="font-size: 0.9rem; color: var(--muted-2); margin-bottom: 8px;">Total Return</div>
+              <div style="font-size: 1.5rem; font-weight: 700; color: var(--primary);">${(data.metrics.total_return * 100).toFixed(2)}%</div>
+            </div>
+            <div style="padding: 16px; background: rgba(16,185,129,0.1); border-radius: 8px;">
+              <div style="font-size: 0.9rem; color: var(--muted-2); margin-bottom: 8px;">Sharpe Ratio</div>
+              <div style="font-size: 1.5rem; font-weight: 700; color: var(--accent);">${Math.abs(data.metrics.sharpe_ratio) > 100 ? 'N/A (unrealistic)' : data.metrics.sharpe_ratio.toFixed(3)}</div>
+            </div>
+            <div style="padding: 16px; background: rgba(245,158,11,0.1); border-radius: 8px;">
+              <div style="font-size: 0.9rem; color: var(--muted-2); margin-bottom: 8px;">Volatility</div>
+              <div style="font-size: 1.5rem; font-weight: 700; color: var(--warn);">${(data.metrics.volatility * 100).toFixed(2)}%</div>
+            </div>
+            <div style="padding: 16px; background: rgba(239,68,68,0.1); border-radius: 8px;">
+              <div style="font-size: 0.9rem; color: var(--muted-2); margin-bottom: 8px;">Max Drawdown</div>
+              <div style="font-size: 1.5rem; font-weight: 700; color: var(--danger);">${(data.metrics.max_drawdown * 100).toFixed(2)}%</div>
+            </div>
+          </div>
+        `;
+        
+        // Add portfolio returns chart if data available
+        if (data.metrics.portfolio_returns && data.metrics.cumulative_returns) {
+          html += `
+            <div style="margin-top: 24px;">
+              <h4 style="color: var(--muted); margin-bottom: 16px;">Portfolio Performance Chart</h4>
+              <div id="portfolioChart" style="height: 400px; background: var(--surface); border-radius: 8px; padding: 20px;"></div>
+            </div>
+          `;
+          
+          setTimeout(() => {
+            if (typeof Plotly !== 'undefined') {
+              const trace1 = {
+                x: data.metrics.dates || Array.from({length: data.metrics.cumulative_returns.length}, (_, i) => i),
+                y: data.metrics.cumulative_returns,
+                type: 'scatter',
+                mode: 'lines',
+                name: 'Cumulative Returns',
+                line: { color: '#58a6ff', width: 2 }
+              };
+              
+              const layout = {
+                title: 'Portfolio Cumulative Returns',
+                paper_bgcolor: 'rgba(0,0,0,0)',
+                plot_bgcolor: 'rgba(0,0,0,0)',
+                font: { color: '#8b949e' },
+                xaxis: { gridcolor: '#30363d', title: 'Time' },
+                yaxis: { gridcolor: '#30363d', title: 'Cumulative Return' }
+              };
+              
+              Plotly.newPlot('portfolioChart', [trace1], layout);
+            }
+          }, 100);
+        }
+      } else if (analysisType === 'risk' && data.risk_metrics) {
+        html += '<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px;">';
+        for (const [key, metrics] of Object.entries(data.risk_metrics)) {
+          html += `
+            <div style="padding: 20px; background: rgba(16,185,129,0.1); border-radius: 8px; border: 1px solid rgba(16,185,129,0.2);">
+              <h4 style="color: var(--accent); margin-bottom: 12px;">${key}</h4>
+              <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
+                <div><strong>VaR:</strong> ${metrics.var ? metrics.var.toFixed(4) : 'N/A'}</div>
+                <div><strong>CVaR:</strong> ${metrics.cvar ? metrics.cvar.toFixed(4) : 'N/A'}</div>
+                <div><strong>Volatility:</strong> ${(metrics.volatility * 100).toFixed(2)}%</div>
+                <div><strong>Mean Return:</strong> ${(metrics.mean_return * 100).toFixed(2)}%</div>
+              </div>
+            </div>
+          `;
+        }
+        html += '</div>';
+      } else if (analysisType === 'technical' && data.indicators) {
+        html += `
+          <div style="padding: 20px; background: rgba(245,158,11,0.1); border-radius: 8px; border: 1px solid rgba(245,158,11,0.2); margin-bottom: 24px;">
+            <p style="color: var(--muted-2); margin-bottom: 16px;">Technical indicators calculated successfully!</p>
+            <p style="color: var(--muted-2); font-size: 0.9rem;">Available indicators: ${data.indicator_names ? data.indicator_names.join(', ') : 'SMA, EMA, MACD, RSI, Bollinger Bands'}</p>
+            <p style="color: var(--muted-2); font-size: 0.9rem; margin-top: 8px;">Total data points: ${data.indicators ? data.indicators.length : 0}</p>
+            <p style="color: var(--muted-2); font-size: 0.9rem; margin-top: 8px;">Price column used: ${data.price_column_used || 'N/A'}</p>
+          </div>
+          <div id="technicalChart" style="height: 500px; background: var(--surface); border-radius: 8px; padding: 20px; margin-top: 20px;"></div>
+        `;
+        
+        // Create technical indicators chart
+        setTimeout(() => {
+          if (typeof Plotly !== 'undefined' && data.indicators && data.indicators.length > 0) {
+            const indicators = data.indicators.slice(0, 100); // Limit to first 100 for performance
+            const priceCol = data.price_column_used || 'Close';
+            
+            const traces = [];
+            
+            // Price line
+            if (indicators[0][priceCol] !== undefined) {
+              traces.push({
+                x: indicators.map((_, i) => i),
+                y: indicators.map(d => d[priceCol]),
+                type: 'scatter',
+                mode: 'lines',
+                name: priceCol,
+                line: { color: '#58a6ff', width: 2 }
+              });
+            }
+            
+            // SMA lines
+            if (indicators[0]['SMA_20'] !== undefined) {
+              traces.push({
+                x: indicators.map((_, i) => i),
+                y: indicators.map(d => d['SMA_20'] || null),
+                type: 'scatter',
+                mode: 'lines',
+                name: 'SMA 20',
+                line: { color: '#3fb950', width: 1.5, dash: 'dash' }
+              });
+            }
+            
+            if (indicators[0]['SMA_50'] !== undefined) {
+              traces.push({
+                x: indicators.map((_, i) => i),
+                y: indicators.map(d => d['SMA_50'] || null),
+                type: 'scatter',
+                mode: 'lines',
+                name: 'SMA 50',
+                line: { color: '#f85149', width: 1.5, dash: 'dash' }
+              });
+            }
+            
+            // Bollinger Bands
+            if (indicators[0]['BB_Upper'] !== undefined) {
+              traces.push({
+                x: indicators.map((_, i) => i),
+                y: indicators.map(d => d['BB_Upper'] || null),
+                type: 'scatter',
+                mode: 'lines',
+                name: 'BB Upper',
+                line: { color: '#8b949e', width: 1, dash: 'dot' },
+                showlegend: true
+              });
+              
+              traces.push({
+                x: indicators.map((_, i) => i),
+                y: indicators.map(d => d['BB_Lower'] || null),
+                type: 'scatter',
+                mode: 'lines',
+                name: 'BB Lower',
+                line: { color: '#8b949e', width: 1, dash: 'dot' },
+                showlegend: true,
+                fill: 'tonexty',
+                fillcolor: 'rgba(139, 148, 158, 0.1)'
+              });
+            }
+            
+            const layout = {
+              title: 'Technical Indicators',
+              paper_bgcolor: 'rgba(0,0,0,0)',
+              plot_bgcolor: 'rgba(0,0,0,0)',
+              font: { color: '#8b949e' },
+              xaxis: { gridcolor: '#30363d', title: 'Time Period' },
+              yaxis: { gridcolor: '#30363d', title: 'Value' },
+              hovermode: 'x unified'
+            };
+            
+            Plotly.newPlot('technicalChart', traces, layout);
+          }
+        }, 100);
+      } else if (analysisType === 'forecast' && data.forecast) {
+        html += `
+          <div style="padding: 20px; background: rgba(167,139,250,0.1); border-radius: 8px; border: 1px solid rgba(167,139,250,0.2);">
+            <h4 style="color: #a78bfa; margin-bottom: 12px;">Forecast Results</h4>
+            <p style="color: var(--muted-2);">Model: ${data.forecast.model_type || 'Prophet'}</p>
+            <p style="color: var(--muted-2);">Forecast periods: ${data.forecast.forecast ? data.forecast.forecast.dates.length : 0}</p>
+            <div id="forecastChart" style="margin-top: 20px; height: 400px;"></div>
+          </div>
+        `;
+        
+        // Create forecast chart if Plotly is available
+        setTimeout(() => {
+          if (typeof Plotly !== 'undefined' && data.forecast.forecast) {
+            const forecast = data.forecast.forecast;
+            const historical = data.forecast.historical;
+            
+            const trace1 = {
+              x: historical.dates,
+              y: historical.values,
+              type: 'scatter',
+              mode: 'lines',
+              name: 'Historical',
+              line: { color: '#58a6ff', width: 2 }
+            };
+            
+            const trace2 = {
+              x: forecast.dates,
+              y: forecast.values,
+              type: 'scatter',
+              mode: 'lines',
+              name: 'Forecast',
+              line: { color: '#3fb950', width: 2, dash: 'dash' }
+            };
+            
+            const layout = {
+              title: 'Financial Forecast',
+              paper_bgcolor: 'rgba(0,0,0,0)',
+              plot_bgcolor: 'rgba(0,0,0,0)',
+              font: { color: '#8b949e' },
+              xaxis: { gridcolor: '#30363d' },
+              yaxis: { gridcolor: '#30363d' }
+            };
+            
+            Plotly.newPlot('forecastChart', [trace1, trace2], layout);
+          }
+        }, 100);
+      } else if (analysisType === 'allocation' && data.allocation) {
+        html += `
+          <div style="padding: 20px; background: rgba(88,166,255,0.1); border-radius: 8px; border: 1px solid rgba(88,166,255,0.2); margin-bottom: 24px;">
+            <h4 style="color: #58a6ff; margin-bottom: 12px;">Asset Allocation</h4>
+            <p style="color: var(--muted-2); font-size: 0.9rem;">Total Portfolio Value: ${data.total_value.toLocaleString()}</p>
+          </div>
+          <div id="allocationChart" style="height: 500px; background: var(--surface); border-radius: 8px; padding: 20px;"></div>
+          <div style="margin-top: 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+            ${Object.entries(data.allocation).map(([asset, pct]) => `
+              <div style="padding: 12px; background: rgba(88,166,255,0.1); border-radius: 6px;">
+                <div style="font-size: 0.85rem; color: var(--muted-2); margin-bottom: 4px;">${asset}</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #58a6ff;">${pct.toFixed(2)}%</div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+        
+        setTimeout(() => {
+          if (typeof Plotly !== 'undefined' && data.assets && data.percentages) {
+            const trace = {
+              labels: data.assets,
+              values: data.percentages,
+              type: 'pie',
+              marker: {
+                colors: ['#58a6ff', '#3fb950', '#f85149', '#d29922', '#a371f7', '#ff7b72', '#8b949e', '#f0f6fc', '#6e7681']
+              }
+            };
+            
+            const layout = {
+              title: 'Asset Allocation',
+              paper_bgcolor: 'rgba(0,0,0,0)',
+              plot_bgcolor: 'rgba(0,0,0,0)',
+              font: { color: '#8b949e', size: 12 },
+              showlegend: true
+            };
+            
+            Plotly.newPlot('allocationChart', [trace], layout);
+          }
+        }, 100);
+      } else if (analysisType === 'correlation' && data.correlation_matrix) {
+        html += `
+          <div style="padding: 20px; background: rgba(139,92,246,0.1); border-radius: 8px; border: 1px solid rgba(139,92,246,0.2); margin-bottom: 24px;">
+            <h4 style="color: #8b5cf6; margin-bottom: 12px;">Correlation Analysis</h4>
+            <p style="color: var(--muted-2); font-size: 0.9rem;">Min Correlation: ${data.min_correlation.toFixed(3)} | Max Correlation: ${data.max_correlation.toFixed(3)}</p>
+          </div>
+          <div id="correlationChart" style="height: 600px; background: var(--surface); border-radius: 8px; padding: 20px;"></div>
+        `;
+        
+        setTimeout(() => {
+          if (typeof Plotly !== 'undefined' && data.assets) {
+            const z = data.assets.map(asset1 => 
+              data.assets.map(asset2 => data.correlation_matrix[asset1][asset2] || 0)
+            );
+            
+            const trace = {
+              z: z,
+              x: data.assets,
+              y: data.assets,
+              type: 'heatmap',
+              colorscale: 'RdBu',
+              zmid: 0,
+              colorbar: {
+                title: 'Correlation',
+                titleside: 'right'
+              }
+            };
+            
+            const layout = {
+              title: 'Asset Correlation Matrix',
+              paper_bgcolor: 'rgba(0,0,0,0)',
+              plot_bgcolor: 'rgba(0,0,0,0)',
+              font: { color: '#8b949e' },
+              xaxis: { side: 'bottom' },
+              yaxis: { autorange: 'reversed' }
+            };
+            
+            Plotly.newPlot('correlationChart', [trace], layout);
+          }
+        }, 100);
+      } else if (analysisType === 'ratios' && data.ratios) {
+        html += `
+          <div style="padding: 20px; background: rgba(236,72,153,0.1); border-radius: 8px; border: 1px solid rgba(236,72,153,0.2); margin-bottom: 24px;">
+            <h4 style="color: #ec4899; margin-bottom: 12px;">Financial Ratios</h4>
+            <p style="color: var(--muted-2); font-size: 0.9rem;">${data.message || 'Ratios calculated successfully'}</p>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px;">
+            ${Object.entries(data.ratios).map(([name, value]) => `
+              <div style="padding: 16px; background: rgba(236,72,153,0.1); border-radius: 8px; border: 1px solid rgba(236,72,153,0.2);">
+                <div style="font-size: 0.85rem; color: var(--muted-2); margin-bottom: 8px;">${name}</div>
+                <div style="font-size: 1.3rem; font-weight: 700; color: #ec4899;">
+                  ${typeof value === 'number' ? (value % 1 === 0 ? value.toLocaleString() : value.toFixed(2)) : value}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else if (analysisType === 'backtest' && data.strategy) {
+        html += `
+          <div style="padding: 20px; background: rgba(34,197,94,0.1); border-radius: 8px; border: 1px solid rgba(34,197,94,0.2); margin-bottom: 24px;">
+            <h4 style="color: #22c55e; margin-bottom: 12px;">Backtest Results - ${data.strategy.replace('_', ' ').toUpperCase()}</h4>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-top: 16px;">
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Initial Capital</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #22c55e;">$${data.initial_capital.toLocaleString()}</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Final Value</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #22c55e;">$${data.final_value.toFixed(2)}</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Total Return</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: ${data.total_return_pct >= 0 ? '#22c55e' : '#f85149'};">
+                  ${data.total_return_pct >= 0 ? '+' : ''}${data.total_return_pct.toFixed(2)}%
+                </div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Sharpe Ratio</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #22c55e;">${data.sharpe_ratio.toFixed(3)}</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Max Drawdown</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #f85149;">${(data.max_drawdown * 100).toFixed(2)}%</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Number of Trades</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #22c55e;">${data.num_trades}</div>
+              </div>
+            </div>
+          </div>
+          <div id="backtestChart" style="height: 500px; background: var(--surface); border-radius: 8px; padding: 20px; margin-top: 20px;"></div>
+        `;
+        
+        setTimeout(() => {
+          if (typeof Plotly !== 'undefined' && data.equity_curve) {
+            const trace = {
+              x: data.equity_curve.map(e => e.period),
+              y: data.equity_curve.map(e => e.value),
+              type: 'scatter',
+              mode: 'lines',
+              name: 'Equity Curve',
+              line: { color: '#22c55e', width: 2 }
+            };
+            
+            const layout = {
+              title: 'Backtest Equity Curve',
+              paper_bgcolor: 'rgba(0,0,0,0)',
+              plot_bgcolor: 'rgba(0,0,0,0)',
+              font: { color: '#8b949e' },
+              xaxis: { gridcolor: '#30363d', title: 'Period' },
+              yaxis: { gridcolor: '#30363d', title: 'Portfolio Value ($)' }
+            };
+            
+            Plotly.newPlot('backtestChart', [trace], layout);
+          }
+        }, 100);
+      } else if (analysisType === 'signals' && data.signals) {
+        html += `
+          <div style="padding: 20px; background: rgba(59,130,246,0.1); border-radius: 8px; border: 1px solid rgba(59,130,246,0.2); margin-bottom: 24px;">
+            <h4 style="color: #3b82f6; margin-bottom: 12px;">Trading Signals - ${data.signal_type.toUpperCase()}</h4>
+            <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;">
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Total Signals</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #3b82f6;">${data.total_signals}</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Buy Signals</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #22c55e;">${data.buy_signals}</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Sell Signals</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #f85149;">${data.sell_signals}</div>
+              </div>
+            </div>
+          </div>
+          <div style="max-height: 400px; overflow-y: auto;">
+            <table style="width: 100%; border-collapse: collapse;">
+              <thead>
+                <tr style="background: var(--surface-2);">
+                  <th style="padding: 12px; text-align: left; border-bottom: 1px solid var(--border);">Index</th>
+                  <th style="padding: 12px; text-align: left; border-bottom: 1px solid var(--border);">Signal</th>
+                  <th style="padding: 12px; text-align: left; border-bottom: 1px solid var(--border);">Price</th>
+                  <th style="padding: 12px; text-align: left; border-bottom: 1px solid var(--border);">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${data.signals.map(s => `
+                  <tr style="border-bottom: 1px solid var(--border);">
+                    <td style="padding: 12px;">${s.index}</td>
+                    <td style="padding: 12px;">
+                      <span style="padding: 4px 8px; border-radius: 4px; background: ${s.signal === 'BUY' ? 'rgba(34,197,94,0.2)' : 'rgba(248,81,73,0.2)'}; color: ${s.signal === 'BUY' ? '#22c55e' : '#f85149'};">
+                        ${s.signal}
+                      </span>
+                    </td>
+                    <td style="padding: 12px;">$${s.price.toFixed(2)}</td>
+                    <td style="padding: 12px;">${s.value.toFixed(4)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `;
+      } else if (analysisType === 'optimization' && data.optimal_portfolio) {
+        html += `
+          <div style="padding: 20px; background: rgba(249,115,22,0.1); border-radius: 8px; border: 1px solid rgba(249,115,22,0.2); margin-bottom: 24px;">
+            <h4 style="color: #f97316; margin-bottom: 12px;">Optimal Portfolio</h4>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Expected Return</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #f97316;">${(data.optimal_portfolio.expected_return * 100).toFixed(2)}%</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Risk (Std Dev)</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #f97316;">${(data.optimal_portfolio.risk * 100).toFixed(2)}%</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Sharpe Ratio</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #f97316;">${data.optimal_portfolio.sharpe_ratio.toFixed(3)}</div>
+              </div>
+            </div>
+          </div>
+          <div style="margin-bottom: 24px;">
+            <h5 style="color: var(--muted); margin-bottom: 12px;">Optimal Weights:</h5>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+              ${Object.entries(data.optimal_portfolio.weights).map(([asset, weight]) => `
+                <div style="padding: 12px; background: rgba(249,115,22,0.1); border-radius: 6px;">
+                  <div style="font-size: 0.85rem; color: var(--muted-2);">${asset}</div>
+                  <div style="font-size: 1.1rem; font-weight: 700; color: #f97316;">${(weight * 100).toFixed(2)}%</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          <div id="efficientFrontierChart" style="height: 500px; background: var(--surface); border-radius: 8px; padding: 20px;"></div>
+        `;
+        
+        setTimeout(() => {
+          if (typeof Plotly !== 'undefined' && data.efficient_frontier) {
+            const risks = data.efficient_frontier.map(p => p.risk * 100);
+            const returns = data.efficient_frontier.map(p => p.return * 100);
+            
+            const trace1 = {
+              x: risks,
+              y: returns,
+              type: 'scatter',
+              mode: 'markers',
+              name: 'Portfolios',
+              marker: { size: 4, color: '#6b7280', opacity: 0.6 }
+            };
+            
+            const trace2 = {
+              x: [data.optimal_portfolio.risk * 100],
+              y: [data.optimal_portfolio.expected_return * 100],
+              type: 'scatter',
+              mode: 'markers',
+              name: 'Optimal Portfolio',
+              marker: { size: 12, color: '#f97316' }
+            };
+            
+            const layout = {
+              title: 'Efficient Frontier',
+              paper_bgcolor: 'rgba(0,0,0,0)',
+              plot_bgcolor: 'rgba(0,0,0,0)',
+              font: { color: '#8b949e' },
+              xaxis: { gridcolor: '#30363d', title: 'Risk (Std Dev %)' },
+              yaxis: { gridcolor: '#30363d', title: 'Expected Return %' }
+            };
+            
+            Plotly.newPlot('efficientFrontierChart', [trace1, trace2], layout);
+          }
+        }, 100);
+      } else if (analysisType === 'garch' && data.historical_volatility) {
+        html += `
+          <div style="padding: 20px; background: rgba(14,165,233,0.1); border-radius: 8px; border: 1px solid rgba(14,165,233,0.2); margin-bottom: 24px;">
+            <h4 style="color: #0ea5e9; margin-bottom: 12px;">GARCH Volatility Forecast</h4>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Current Volatility</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #0ea5e9;">${(data.current_volatility * 100).toFixed(2)}%</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Mean Forecast Volatility</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #0ea5e9;">${(data.mean_forecast_volatility * 100).toFixed(2)}%</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Forecast Periods</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #0ea5e9;">${data.forecast_periods}</div>
+              </div>
+            </div>
+          </div>
+          <div id="garchChart" style="height: 500px; background: var(--surface); border-radius: 8px; padding: 20px;"></div>
+        `;
+        
+        setTimeout(() => {
+          if (typeof Plotly !== 'undefined' && data.forecast_volatility) {
+            const historical = data.historical_volatility.map(v => v * 100);
+            const forecast = data.forecast_volatility.map(v => v * 100);
+            
+            const trace1 = {
+              x: Array.from({length: historical.length}, (_, i) => i - historical.length),
+              y: historical,
+              type: 'scatter',
+              mode: 'lines',
+              name: 'Historical Volatility',
+              line: { color: '#0ea5e9', width: 2 }
+            };
+            
+            const trace2 = {
+              x: Array.from({length: forecast.length}, (_, i) => i),
+              y: forecast,
+              type: 'scatter',
+              mode: 'lines',
+              name: 'Forecast Volatility',
+              line: { color: '#22c55e', width: 2, dash: 'dash' }
+            };
+            
+            const layout = {
+              title: 'GARCH Volatility Forecast',
+              paper_bgcolor: 'rgba(0,0,0,0)',
+              plot_bgcolor: 'rgba(0,0,0,0)',
+              font: { color: '#8b949e' },
+              xaxis: { gridcolor: '#30363d', title: 'Period' },
+              yaxis: { gridcolor: '#30363d', title: 'Volatility %' }
+            };
+            
+            Plotly.newPlot('garchChart', [trace1, trace2], layout);
+          }
+        }, 100);
+      } else if (analysisType === 'attribution' && data.attribution) {
+        html += `
+          <div style="padding: 20px; background: rgba(20,184,166,0.1); border-radius: 8px; border: 1px solid rgba(20,184,166,0.2); margin-bottom: 24px;">
+            <h4 style="color: #14b8a6; margin-bottom: 12px;">Performance Attribution</h4>
+            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px;">
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Portfolio Total Return</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #14b8a6;">${(data.portfolio_total_return * 100).toFixed(2)}%</div>
+              </div>
+              <div>
+                <div style="font-size: 0.85rem; color: var(--muted-2);">Top Contributor</div>
+                <div style="font-size: 1.2rem; font-weight: 700; color: #14b8a6;">${data.top_contributor}</div>
+              </div>
+            </div>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px;">
+            ${Object.entries(data.attribution).map(([asset, metrics]) => `
+              <div style="padding: 16px; background: rgba(20,184,166,0.1); border-radius: 8px; border: 1px solid rgba(20,184,166,0.2);">
+                <h5 style="color: #14b8a6; margin-bottom: 12px;">${asset}</h5>
+                <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; font-size: 0.9rem;">
+                  <div><strong>Weight:</strong> ${(metrics.weight * 100).toFixed(1)}%</div>
+                  <div><strong>Return:</strong> ${(metrics.total_return * 100).toFixed(2)}%</div>
+                  <div><strong>Contribution:</strong> ${(metrics.contribution * 100).toFixed(2)}%</div>
+                  <div><strong>Contribution %:</strong> ${metrics.contribution_pct.toFixed(1)}%</div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else {
+        html += `<pre style="background: var(--surface); padding: 20px; border-radius: 8px; overflow-x: auto;">${JSON.stringify(data, null, 2)}</pre>`;
+      }
+      
+      resultsContent.innerHTML = html;
+    }
+
+    function showBlackScholes() {
+      const modal = document.getElementById('optionModal');
+      if (modal) {
+        modal.style.display = 'flex';
+        logToConsole('📈 Opening Options Pricing Calculator', 'info');
+      }
+    }
+
+    function closeOptionModal() {
+      const modal = document.getElementById('optionModal');
+      if (modal) {
+        modal.style.display = 'none';
+      }
+    }
+
+    function handleOptionSubmit(event) {
+      event.preventDefault();
+      closeOptionModal();
+      
+      const spotPrice = parseFloat(document.getElementById('spotPrice').value);
+      const strikePrice = parseFloat(document.getElementById('strikePrice').value);
+      const timeToExpiry = parseFloat(document.getElementById('timeToExpiry').value);
+      const volatility = parseFloat(document.getElementById('volatility').value);
+      const riskFreeRate = parseFloat(document.getElementById('riskFreeRate').value);
+      const optionType = document.getElementById('optionType').value;
+      
+      if (!spotPrice || !strikePrice || !timeToExpiry || !volatility) {
+        logToConsole('❌ Please fill in all required fields', 'error');
+        alert('Please fill in all required fields');
+        return;
+      }
+      
+      logToConsole('📈 Calculating option price...', 'info');
+      logToConsole(`Parameters: Spot=${spotPrice}, Strike=${strikePrice}, T=${timeToExpiry}, Vol=${volatility}, R=${riskFreeRate}, Type=${optionType}`, 'info');
+      
+      const resultsArea = document.getElementById('resultsArea');
+      const resultsContent = document.getElementById('resultsContent');
+      
+      resultsArea.style.display = 'block';
+      resultsContent.innerHTML = '<div style="padding: 40px; text-align: center;"><div class="spinner" style="border: 4px solid var(--border); border-top: 4px solid var(--primary); border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin: 0 auto 20px;"></div><p style="color: var(--muted-2);">Calculating option price...</p></div>';
+      
+      fetch('http://localhost:5000/api/finance/black-scholes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          spot_price: spotPrice,
+          strike_price: strikePrice,
+          time_to_expiry: timeToExpiry,
+          volatility: volatility,
+          risk_free_rate: riskFreeRate,
+          option_type: optionType.toLowerCase()
+        })
+      })
+      .then(response => {
+        if (!response.ok) {
+          return response.json().then(err => {
+            logToConsole(`❌ Option pricing error: ${err.error || response.statusText}`, 'error');
+            throw new Error(err.error || response.statusText);
+          });
+        }
+        return response.json();
+      })
+      .then(data => {
+        if (data.success) {
+          logToConsole(`✅ Option price calculated: $${data.option_price.toFixed(2)}`, 'success');
+          const html = `
+            <h3 style="color: var(--muted); margin-bottom: 20px;">Black-Scholes Option Pricing</h3>
+            <div style="padding: 20px; background: rgba(217,70,239,0.1); border-radius: 8px; border: 1px solid rgba(217,70,239,0.2); margin-bottom: 24px;">
+              <h4 style="color: #d946ef; margin-bottom: 16px;">Option Details</h4>
+              <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 16px;">
+                <div><strong>Type:</strong> ${data.option_type.toUpperCase()}</div>
+                <div><strong>Spot Price:</strong> $${data.spot_price}</div>
+                <div><strong>Strike Price:</strong> $${data.strike_price}</div>
+                <div><strong>Time to Expiry:</strong> ${data.time_to_expiry} years</div>
+                <div><strong>Volatility:</strong> ${(data.volatility * 100).toFixed(2)}%</div>
+                <div><strong>Risk-Free Rate:</strong> ${(data.risk_free_rate * 100).toFixed(2)}%</div>
+              </div>
+              <div style="padding: 16px; background: rgba(217,70,239,0.2); border-radius: 6px; margin-top: 16px;">
+                <div style="font-size: 1.5rem; font-weight: 700; color: #d946ef; margin-bottom: 8px;">
+                  Option Price: $${data.option_price.toFixed(2)}
+                </div>
+                <div style="font-size: 0.9rem; color: var(--muted-2);">
+                  Intrinsic Value: $${data.intrinsic_value.toFixed(2)} | Time Value: $${data.time_value.toFixed(2)}
+                </div>
+              </div>
+            </div>
+            <div style="padding: 20px; background: rgba(217,70,239,0.1); border-radius: 8px; border: 1px solid rgba(217,70,239,0.2);">
+              <h4 style="color: #d946ef; margin-bottom: 16px;">Greeks</h4>
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px;">
+                <div style="padding: 12px; background: rgba(217,70,239,0.1); border-radius: 6px;">
+                  <div style="font-size: 0.85rem; color: var(--muted-2);">Delta</div>
+                  <div style="font-size: 1.2rem; font-weight: 700; color: #d946ef;">${data.greeks.delta.toFixed(4)}</div>
+                </div>
+                <div style="padding: 12px; background: rgba(217,70,239,0.1); border-radius: 6px;">
+                  <div style="font-size: 0.85rem; color: var(--muted-2);">Gamma</div>
+                  <div style="font-size: 1.2rem; font-weight: 700; color: #d946ef;">${data.greeks.gamma.toFixed(4)}</div>
+                </div>
+                <div style="padding: 12px; background: rgba(217,70,239,0.1); border-radius: 6px;">
+                  <div style="font-size: 0.85rem; color: var(--muted-2);">Theta</div>
+                  <div style="font-size: 1.2rem; font-weight: 700; color: #d946ef;">${data.greeks.theta.toFixed(4)}</div>
+                </div>
+                <div style="padding: 12px; background: rgba(217,70,239,0.1); border-radius: 6px;">
+                  <div style="font-size: 0.85rem; color: var(--muted-2);">Vega</div>
+                  <div style="font-size: 1.2rem; font-weight: 700; color: #d946ef;">${data.greeks.vega.toFixed(4)}</div>
+                </div>
+                <div style="padding: 12px; background: rgba(217,70,239,0.1); border-radius: 6px;">
+                  <div style="font-size: 0.85rem; color: var(--muted-2);">Rho</div>
+                  <div style="font-size: 1.2rem; font-weight: 700; color: #d946ef;">${data.greeks.rho.toFixed(4)}</div>
+                </div>
+              </div>
+            </div>
+          `;
+          resultsContent.innerHTML = html;
+        } else {
+          logToConsole(`❌ Option pricing failed: ${data.error}`, 'error');
+          resultsContent.innerHTML = `<div style="padding: 20px; background: rgba(239,68,68,0.1); border-radius: 8px;"><h4 style="color: var(--danger);">Error</h4><p>${data.error}</p></div>`;
+        }
+      })
+      .catch(error => {
+        logToConsole(`❌ Option pricing error: ${error.message}`, 'error');
+        resultsContent.innerHTML = `<div style="padding: 20px; background: rgba(239,68,68,0.1); border-radius: 8px;"><h4 style="color: var(--danger);">Error</h4><p>${error.message}</p></div>`;
+      });
+    }
+
+    function exportReport() {
+      const reportType = prompt('Report type (portfolio/summary):', 'summary');
+      if (!reportType) return;
+      
+      const format = prompt('Format (csv/excel):', 'csv');
+      if (!format) return;
+      
+      const filename = mergedData.merged_file ? mergedData.merged_file.filename : mergedDataFile;
+      if (!filename) {
+        alert('No data file found.');
+        return;
+      }
+      
+      const resultsArea = document.getElementById('resultsArea');
+      const resultsContent = document.getElementById('resultsContent');
+      
+      resultsArea.style.display = 'block';
+      resultsContent.innerHTML = '<div style="padding: 40px; text-align: center;"><div class="spinner" style="border: 4px solid var(--border); border-top: 4px solid var(--primary); border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin: 0 auto 20px;"></div><p style="color: var(--muted-2);">Exporting report...</p></div>';
+      
+      fetch('http://localhost:5000/api/finance/export-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: filename,
+          report_type: reportType,
+          format: format
+        })
+      })
+      .then(response => response.json())
+      .then(data => {
+        if (data.success) {
+          resultsContent.innerHTML = `
+            <div style="padding: 20px; background: rgba(99,102,241,0.1); border-radius: 8px; border: 1px solid rgba(99,102,241,0.2);">
+              <h4 style="color: #6366f1; margin-bottom: 12px;">✅ Report Exported Successfully</h4>
+              <p style="color: var(--muted-2); margin-bottom: 16px;">${data.message}</p>
+              <div style="background: rgba(0,0,0,0.2); padding: 12px; border-radius: 6px;">
+                <p style="color: var(--muted-2); font-size: 0.9rem;"><strong>File:</strong> ${data.report_file}</p>
+                <p style="color: var(--muted-2); font-size: 0.9rem;"><strong>Type:</strong> ${data.report_type}</p>
+                <p style="color: var(--muted-2); font-size: 0.9rem;"><strong>Format:</strong> ${data.format.toUpperCase()}</p>
+                <p style="color: var(--muted-2); font-size: 0.9rem;"><strong>Rows:</strong> ${data.rows}</p>
+                <p style="color: var(--muted-2); font-size: 0.9rem;"><strong>Columns:</strong> ${data.columns}</p>
+              </div>
+              <p style="color: var(--muted-2); font-size: 0.85rem; margin-top: 16px;">
+                File saved to: backend/uploads/${data.report_file}
+              </p>
+            </div>
+          `;
+        } else {
+          resultsContent.innerHTML = `<div style="padding: 20px; background: rgba(239,68,68,0.1); border-radius: 8px;"><h4 style="color: var(--danger);">Error</h4><p>${data.error}</p></div>`;
+        }
+      })
+      .catch(error => {
+        resultsContent.innerHTML = `<div style="padding: 20px; background: rgba(239,68,68,0.1); border-radius: 8px;"><h4 style="color: var(--danger);">Error</h4><p>${error.message}</p></div>`;
+      });
+    }
+
+    function showPositionSizing() {
+      const modal = document.getElementById('positionModal');
+      if (modal) {
+        modal.style.display = 'flex';
+        logToConsole('💼 Opening Position Sizing Calculator', 'info');
+      }
+    }
+
+    function closePositionModal() {
+      const modal = document.getElementById('positionModal');
+      if (modal) {
+        modal.style.display = 'none';
+      }
+    }
+
+    function handlePositionSubmit(event) {
+      event.preventDefault();
+      closePositionModal();
+      
+      const accountBalance = parseFloat(document.getElementById('accountBalance').value);
+      const entryPrice = parseFloat(document.getElementById('entryPrice').value);
+      const stopLoss = parseFloat(document.getElementById('stopLoss').value);
+      const targetPrice = document.getElementById('targetPrice').value ? parseFloat(document.getElementById('targetPrice').value) : null;
+      
+      if (!accountBalance || !entryPrice || !stopLoss) {
+        logToConsole('❌ Please fill in all required fields', 'error');
+        alert('Please fill in all required fields');
+        return;
+      }
+      
+      logToConsole('💼 Calculating position size...', 'info');
+      logToConsole(`Parameters: Balance=$${accountBalance}, Entry=$${entryPrice}, StopLoss=$${stopLoss}${targetPrice ? `, Target=$${targetPrice}` : ''}`, 'info');
+      
+      const resultsArea = document.getElementById('resultsArea');
+      const resultsContent = document.getElementById('resultsContent');
+      
+      resultsArea.style.display = 'block';
+      resultsContent.innerHTML = '<div style="padding: 40px; text-align: center;"><div class="spinner" style="border: 4px solid var(--border); border-top: 4px solid var(--primary); border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin: 0 auto 20px;"></div><p style="color: var(--muted-2);">Calculating position size...</p></div>';
+      
+      fetch('http://localhost:5000/api/finance/position-sizing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          account_balance: accountBalance,
+          entry_price: entryPrice,
+          stop_loss_price: stopLoss,
+          target_price: targetPrice
+        })
+      })
+      .then(response => {
+        if (!response.ok) {
+          return response.json().then(err => {
+            logToConsole(`❌ Position sizing error: ${err.error || response.statusText}`, 'error');
+            throw new Error(err.error || response.statusText);
+          });
+        }
+        return response.json();
+      })
+      .then(data => {
+        if (data.success) {
+          logToConsole(`✅ Position size calculated: ${data.shares} shares`, 'success');
+          const html = `
+            <h3 style="color: var(--muted); margin-bottom: 20px;">Position Sizing Calculator</h3>
+            <div style="padding: 20px; background: rgba(168,85,247,0.1); border-radius: 8px; border: 1px solid rgba(168,85,247,0.2); margin-bottom: 24px;">
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px;">
+                <div>
+                  <div style="font-size: 0.85rem; color: var(--muted-2); margin-bottom: 8px;">Account Balance</div>
+                  <div style="font-size: 1.3rem; font-weight: 700; color: #a855f7;">$${data.account_balance.toLocaleString()}</div>
+                </div>
+                <div>
+                  <div style="font-size: 0.85rem; color: var(--muted-2); margin-bottom: 8px;">Risk Per Trade</div>
+                  <div style="font-size: 1.3rem; font-weight: 700; color: #a855f7;">${data.risk_per_trade_pct.toFixed(2)}%</div>
+                </div>
+                <div>
+                  <div style="font-size: 0.85rem; color: var(--muted-2); margin-bottom: 8px;">Position Size (Shares)</div>
+                  <div style="font-size: 1.3rem; font-weight: 700; color: #a855f7;">${data.shares}</div>
+                </div>
+                <div>
+                  <div style="font-size: 0.85rem; color: var(--muted-2); margin-bottom: 8px;">Position Value</div>
+                  <div style="font-size: 1.3rem; font-weight: 700; color: #a855f7;">$${data.position_value.toFixed(2)}</div>
+                </div>
+                <div>
+                  <div style="font-size: 0.85rem; color: var(--muted-2); margin-bottom: 8px;">Max Loss</div>
+                  <div style="font-size: 1.3rem; font-weight: 700; color: #f85149;">$${data.max_loss.toFixed(2)}</div>
+                </div>
+                ${data.risk_reward_ratio ? `
+                <div>
+                  <div style="font-size: 0.85rem; color: var(--muted-2); margin-bottom: 8px;">Risk/Reward Ratio</div>
+                  <div style="font-size: 1.3rem; font-weight: 700; color: #22c55e;">${data.risk_reward_ratio.toFixed(2)}:1</div>
+                </div>
+                ` : ''}
+              </div>
+            </div>
+            <div style="padding: 16px; background: rgba(168,85,247,0.05); border-radius: 8px;">
+              <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 8px;"><strong>Entry Price:</strong> $${data.entry_price}</p>
+              <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 8px;"><strong>Stop Loss:</strong> $${data.stop_loss_price}</p>
+              <p style="color: var(--muted-2); font-size: 0.9rem; margin-bottom: 8px;"><strong>Price Risk:</strong> $${data.price_risk.toFixed(2)}</p>
+              <p style="color: var(--muted-2); font-size: 0.9rem;"><strong>Position % of Account:</strong> ${data.position_pct_of_account.toFixed(2)}%</p>
+            </div>
+          `;
+          resultsContent.innerHTML = html;
+        } else {
+          logToConsole(`❌ Position sizing failed: ${data.error}`, 'error');
+          resultsContent.innerHTML = `<div style="padding: 20px; background: rgba(239,68,68,0.1); border-radius: 8px;"><h4 style="color: var(--danger);">Error</h4><p>${data.error}</p></div>`;
+        }
+      })
+      .catch(error => {
+        logToConsole(`❌ Position sizing error: ${error.message}`, 'error');
+        resultsContent.innerHTML = `<div style="padding: 20px; background: rgba(239,68,68,0.1); border-radius: 8px;"><h4 style="color: var(--danger);">Error</h4><p>${error.message}</p></div>`;
+      });
+    }
+
+    // Add spinner animation
+    const style = document.createElement('style');
+    style.textContent = `
+      @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+    `;
+    document.head.appendChild(style);
+  </script>
 </body>
 </html>
+

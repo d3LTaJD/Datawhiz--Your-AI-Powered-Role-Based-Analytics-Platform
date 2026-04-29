@@ -84,8 +84,11 @@ def _sanitize_for_json(value):
 def load_transformed_data():
     """Load the transformed data from the most recent file"""
     try:
-        uploads_dir = 'uploads'
+        # Use absolute path relative to backend directory (same as UPLOAD_FOLDER in config)
+        backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        uploads_dir = os.path.join(backend_dir, 'uploads')
         if not os.path.exists(uploads_dir):
+            print(f"[INFO] Uploads dir not found: {uploads_dir}")
             return None
         
         # Find the most recent transformed file
@@ -94,12 +97,16 @@ def load_transformed_data():
             # If no transformed files, look for merged files
             files = [f for f in os.listdir(uploads_dir) if f.startswith('merged_')]
         if not files:
+            print(f"[INFO] No transformed or merged files found in {uploads_dir}")
             return None
         
         latest_file = max(files, key=lambda x: os.path.getctime(os.path.join(uploads_dir, x)))
         file_path = os.path.join(uploads_dir, latest_file)
         
+        print(f"[INFO] Loading data from: {file_path}")
+        
         # Check file size
+
         file_size = os.path.getsize(file_path)
         print(f"[INFO] File size: {file_size / (1024*1024):.1f} MB")
         
@@ -1754,130 +1761,396 @@ def train_recommendation_system():
         print(f"[ERROR] Error in recommendation system: {e}")
         return jsonify({'error': str(e)}), 500
 
+def infer_column_semantics(df):
+    """Infer the semantic type of columns in the dataframe."""
+    semantics = {
+        'date': [],
+        'monetary': [],
+        'entity_id': [],
+        'categorical': [],
+        'geographic': [],
+        'numeric': []
+    }
+    
+    date_patterns = ['date', 'time', 'created', 'updated', 'timestamp', 'period']
+    money_patterns = ['amount', 'price', 'revenue', 'cost', 'total', 'sales', 'usd', 'profit', 'margin']
+    entity_patterns = ['id', 'cust', 'client', 'user', 'buyer', 'no', 'code', 'sk']
+    cat_patterns = ['category', 'product', 'item', 'name', 'type', 'status', 'group']
+    geo_patterns = ['country', 'city', 'state', 'region', 'loc', 'zip', 'address', 'territory']
+    
+    for col in df.columns:
+        col_lower = str(col).lower()
+        is_matched = False
+        
+        # Check Date
+        if str(df[col].dtype) == 'datetime64[ns]' or any(p in col_lower for p in date_patterns):
+            try:
+                sample = df[col].dropna().head(20)
+                if len(sample) > 0 and (str(df[col].dtype) == 'datetime64[ns]' or pd.to_datetime(sample, errors='coerce').notna().sum() / len(sample) > 0.7):
+                    semantics['date'].append(col)
+                    is_matched = True
+            except: pass
+        if is_matched: continue
+        
+        # Check Geographic
+        if any(p in col_lower for p in geo_patterns) and str(df[col].dtype) == 'object':
+            semantics['geographic'].append(col)
+            is_matched = True
+        if is_matched: continue
+        
+        # Check Entity/ID
+        if any(p in col_lower for p in entity_patterns) and not any(p in col_lower for p in money_patterns):
+            semantics['entity_id'].append(col)
+            is_matched = True
+        if is_matched: continue
+                
+        # Check Monetary
+        if pd.api.types.is_numeric_dtype(df[col]) and not any(p in col_lower for p in entity_patterns):
+            if any(p in col_lower for p in money_patterns) or str(df[col].dtype) == 'float64':
+                semantics['monetary'].append(col)
+                is_matched = True
+        if is_matched: continue
+            
+        # Check Categorical
+        if str(df[col].dtype) == 'object' or pd.api.types.is_categorical_dtype(df[col]) or any(p in col_lower for p in cat_patterns):
+            # If it's a 'name' or 'product' column, we want it even if cardinality is high
+            is_name_col = any(p in col_lower for p in ['name', 'product', 'item', 'desc', 'customer'])
+            if is_name_col or len(df[col].unique()) < min(500, len(df) * 0.2): # More relaxed for names
+                semantics['categorical'].append(col)
+                is_matched = True
+        if is_matched: continue
+        
+        # Leftovers numerics
+        if pd.api.types.is_numeric_dtype(df[col]):
+            semantics['numeric'].append(col)
+            
+    return semantics
+
+def build_dynamic_widgets(df, semantics):
+    widgets = []
+    
+    primary_metric = semantics['monetary'][0] if semantics['monetary'] else (semantics['numeric'][0] if semantics['numeric'] else None)
+    if not primary_metric:
+        df['Record_Count'] = 1
+        primary_metric = 'Record_Count'
+        semantics['numeric'].append('Record_Count')
+
+    # Priority 1: Primary Trend (Time Series)
+    if semantics['date']:
+        date_col = semantics['date'][0]
+        try:
+            df['__temp_date'] = pd.to_datetime(df[date_col], errors='coerce')
+            df['__temp_month'] = df['__temp_date'].dt.to_period('M').astype(str)
+            trend_df = df.groupby('__temp_month')[primary_metric].sum().reset_index()
+            trend_df = trend_df.sort_values('__temp_month').dropna()
+            
+            if len(trend_df) > 1:
+                widgets.append({
+                    'id': 'chart_trend_' + date_col,
+                    'priority': 1,
+                    'type': 'line',
+                    'title': f'{primary_metric.replace("_", " ").title()} Trend over Time',
+                    'description': f'A time-series analysis showing how the core metric {primary_metric.replace("_", " ")} fluctuates across {len(trend_df)} recorded periods.',
+                    'width': 'full-width',
+                    'labels': trend_df['__temp_month'].tolist(),
+                    'data': trend_df[primary_metric].tolist(),
+                    'x_label': date_col,
+                    'y_label': primary_metric
+                })
+        except Exception as e:
+            print(f"[WARN] Failed Priority 1: {e}")
+            
+    # Priority 2: Primary Categorical Breakdown
+    if semantics['categorical']:
+        cat_col = semantics['categorical'][0]
+        try:
+            cat_df = df.groupby(cat_col)[primary_metric].sum().reset_index()
+            cat_df = cat_df.sort_values(primary_metric, ascending=False).head(10)
+            
+            widgets.append({
+                'id': 'chart_cat_' + cat_col,
+                'priority': 2,
+                'type': 'bar',
+                'title': f'Top {cat_col.replace("_", " ").title()} by {primary_metric.replace("_", " ").title()}',
+                'description': f'Visualizes which {cat_col.replace("_", " ")} categories are driving the highest output in {primary_metric.replace("_", " ")}.',
+                'width': 'half-width',
+                'labels': cat_df[cat_col].astype(str).tolist(),
+                'data': cat_df[primary_metric].tolist(),
+                'x_label': cat_col,
+                'y_label': primary_metric
+            })
+        except Exception as e:
+             print(f"[WARN] Failed Priority 2: {e}")
+
+    # Priority 3: Spatial Distribution
+    if semantics['geographic']:
+        geo_col = semantics['geographic'][0]
+        try:
+            geo_df = df.groupby(geo_col)[primary_metric].sum().reset_index()
+            geo_df = geo_df.sort_values(primary_metric, ascending=False).head(100)
+            
+            widgets.append({
+                'id': 'chart_geo_' + geo_col,
+                'priority': 3,
+                'type': 'choropleth',
+                'title': f'{primary_metric.replace("_", " ").title()} by {geo_col.replace("_", " ").title()}',
+                'description': f'An interactive geographic heatmap plotting volume distribution across {len(geo_df)} discovered borders.',
+                'width': 'full-width',
+                'labels': geo_df[geo_col].astype(str).tolist(),
+                'data': geo_df[primary_metric].tolist()
+            })
+        except Exception as e:
+             print(f"[WARN] Failed Priority 3: {e}")
+
+    # Priority 4: Customer/Entity Concentration
+    if semantics['entity_id'] and len(semantics['entity_id']) > 0:
+        ent_col = semantics['entity_id'][0]
+        try:
+            ent_df = df.groupby(ent_col)[primary_metric].sum().reset_index()
+            ent_df = ent_df.sort_values(primary_metric, ascending=False).head(10)
+            # Use 'bar' instead of 'polarArea' to avoid visual clutter unless explicitly requested, 
+            # bar is often better for IDs. Let's use polarArea for visual variety.
+            widgets.append({
+                'id': 'chart_ent_' + ent_col,
+                'priority': 4,
+                'type': 'polarArea',
+                'title': f'Top {ent_col.replace("_", " ").title()}s by {primary_metric.replace("_", " ").title()}',
+                'description': f'Highlights the leading entities concentrating the highest {primary_metric.replace("_", " ")} volume.',
+                'width': 'half-width',
+                'labels': ent_df[ent_col].astype(str).tolist(),
+                'data': ent_df[primary_metric].tolist()
+            })
+        except Exception as e:
+             print(f"[WARN] Failed Priority 4: {e}")
+             
+    # Priority 5: Secondary Categorical
+    if len(semantics['categorical']) > 1:
+        cat_col = semantics['categorical'][1]
+        try:
+            cat_df = df.groupby(cat_col)[primary_metric].sum().reset_index()
+            cat_df = cat_df.sort_values(primary_metric, ascending=False).head(10)
+            
+            widgets.append({
+                'id': 'chart_cat2_' + cat_col,
+                'priority': 5,
+                'type': 'bar',
+                'title': f'{primary_metric.replace("_", " ").title()} spread by {cat_col.replace("_", " ").title()}',
+                'description': f'Breaks down the primary target dataset by its secondary categorical tags ({cat_col.replace("_", " ")}).',
+                'width': 'half-width',
+                'labels': cat_df[cat_col].astype(str).tolist(),
+                'data': cat_df[primary_metric].tolist(),
+                'x_label': cat_col,
+                'y_label': primary_metric
+            })
+        except Exception as e:
+             print(f"[WARN] Failed Priority 5: {e}")
+
+    # Priority 6: Secondary Numerical metric correlation or trend fallback
+    if len(semantics['monetary']) > 1:
+        sec_metric = semantics['monetary'][1]
+        try:
+             core_df = df.sort_values(primary_metric, ascending=False).head(20)
+             id_candidates = semantics['entity_id'] + [c for c in df.columns if 'no' in c.lower() or 'id' in c.lower()]
+             best_label_col = (id_candidates + semantics['categorical'])[0] if (id_candidates or semantics['categorical']) else df.columns[0]
+             widgets.append({
+                'id': 'chart_corr_' + sec_metric,
+                'priority': 6,
+                'type': 'line',
+                'title': f'{primary_metric.replace("_", " ").title()} vs {sec_metric.replace("_", " ").title()}',
+                'description': f'Plots the top {primary_metric.replace("_", " ")} inputs side-by-side with {sec_metric.replace("_", " ")} to spotlight secondary dataset correlations.',
+                'width': 'half-width',
+                'labels': core_df[best_label_col].astype(str).tolist(),
+                'data': core_df[sec_metric].tolist(),
+                'x_label': best_label_col.replace("_", " "),
+                'y_label': sec_metric
+             })
+        except Exception as e:
+             pass
+
+    # Priority 7: Numeric Distribution
+    if len(semantics['numeric']) > 0:
+        num_col = next((c for c in semantics['numeric'] if 'no' not in c.lower() and 'id' not in c.lower()), None)
+        if num_col:
+            try:
+                 num_df = df.sort_values(num_col, ascending=False).head(10)
+                 id_candidates = semantics['entity_id'] + [c for c in df.columns if 'no' in c.lower() or 'id' in c.lower()]
+                 best_label_col = (id_candidates + semantics['categorical'])[0] if (id_candidates or semantics['categorical']) else df.columns[0]
+                 widgets.append({
+                     'id': 'chart_num_' + num_col,
+                     'priority': 7,
+                     'type': 'bar',
+                     'title': f'Top 10 highest {num_col.replace("_", " ").title()}',
+                     'description': f'A distribution breakdown charting the absolute highest numeric frequencies for {num_col.replace("_", " ")}.',
+                     'width': 'half-width',
+                     'labels': num_df[best_label_col].astype(str).tolist(),
+                     'data': num_df[num_col].tolist(),
+                     'x_label': best_label_col.replace("_", " "),
+                     'y_label': num_col
+                 })
+            except Exception as e:
+                 pass
+
+    # Sort and slice to max 6 widgets
+    widgets = sorted(widgets, key=lambda x: x['priority'])
+    return widgets[:6]
+
+def build_basic_kpis(df, semantics):
+    kpis = []
+    primary_metric = semantics['monetary'][0] if semantics['monetary'] else (semantics['numeric'][0] if semantics['numeric'] else None)
+    
+    if primary_metric:
+        total_val = df[primary_metric].sum()
+        kpis.append({
+            'label': f'Total {primary_metric.replace("_", " ").title()}',
+            'value': f"${total_val:,.0f}" if 'float' in str(type(total_val)) else f"{total_val:,}",
+            'icon': 'fa-dollar-sign' if primary_metric in semantics['monetary'] else 'fa-chart-line'
+        })
+        
+        avg_val = df[primary_metric].mean()
+        kpis.append({
+            'label': f'Avg {primary_metric.replace("_", " ").title()} / Tx',
+            'value': f"${avg_val:,.0f}",
+            'icon': 'fa-receipt'
+        })
+        
+    if semantics['entity_id']:
+        ent_col = semantics['entity_id'][0]
+        total_entities = df[ent_col].nunique()
+        kpis.append({
+            'label': f'Unique {ent_col.replace("_", " ").title()}s',
+            'value': f"{total_entities:,}",
+            'icon': 'fa-users'
+        })
+        
+    kpis.append({
+        'label': 'Total Records',
+        'value': f"{len(df):,}",
+        'icon': 'fa-database'
+    })
+    
+    return kpis[:4]
+
 @analytics_bp.route('/dashboard/complete', methods=['GET'])
 def get_dashboard_data():
-    """Get complete dashboard data with all KPIs and analytics"""
+    """Get complete dynamic dashboard data with semantic widgets and KPIs"""
     try:
-        print("[INFO] Loading dashboard data...")
+        print("[INFO] Loading dynamic dashboard data...")
         df = load_transformed_data()
         if df is None:
             return jsonify({'error': 'No transformed data found'}), 404
-        
+            
         print(f"[INFO] Loaded data with {len(df)} rows and {len(df.columns)} columns")
         
-        # Calculate all KPIs
-        dashboard_data = {}
+        # 1. Infer Semantics
+        semantics = infer_column_semantics(df.copy())
         
-        # 1. Revenue Analysis
-        if 'Total_Revenue' in df.columns:
-            total_revenue = float(df['Total_Revenue'].sum())
-            avg_revenue = float(df['Total_Revenue'].mean())
-        elif 'Price' in df.columns and 'Quantity' in df.columns:
-            df['Total_Revenue'] = df['Price'] * df['Quantity']
-            total_revenue = float(df['Total_Revenue'].sum())
-            avg_revenue = float(df['Total_Revenue'].mean())
-        else:
-            total_revenue = 0
-            avg_revenue = 0
+        # 2. Build Widgets
+        widgets = build_dynamic_widgets(df.copy(), semantics)
         
-        # 2. Profit Analysis
-        if 'Profit' in df.columns:
-            total_profit = float(df['Profit'].sum())
-        else:
-            # Assume 20% profit margin
-            total_profit = total_revenue * 0.2
+        # 3. Build KPIs
+        kpis = build_basic_kpis(df.copy(), semantics)
         
-        # 3. Customer Analysis
-        if 'CustomerNo' in df.columns:
-            total_customers = int(df['CustomerNo'].nunique())
-            customer_revenue = df.groupby('CustomerNo')['Total_Revenue'].sum() if 'Total_Revenue' in df.columns else df.groupby('CustomerNo')['Price'].sum()
-            avg_order_value = float(customer_revenue.mean()) if len(customer_revenue) > 0 else 0
-        else:
-            total_customers = 0
-            avg_order_value = 0
+        # 4. Extract schema for AI reasoning
+        schema_summary = {k: v for k, v in semantics.items() if len(v) > 0}
         
-        # 4. Product Analysis
-        if 'ProductName' in df.columns:
-            total_products = int(df['ProductName'].nunique())
-            
-            # Top products by revenue
-            if 'Total_Revenue' in df.columns:
-                product_revenue = df.groupby('ProductName')['Total_Revenue'].sum().sort_values(ascending=False)
-            else:
-                product_revenue = df.groupby('ProductName')['Price'].sum().sort_values(ascending=False)
-            
-            top_products = []
-            for product, revenue in product_revenue.head(5).items():
-                sales_count = int(df[df['ProductName'] == product]['Quantity'].sum()) if 'Quantity' in df.columns else 0
-                top_products.append({
-                    'name': str(product),
-                    'revenue': float(revenue),
-                    'sales': sales_count
-                })
-        else:
-            total_products = 0
-            top_products = []
-        
-        # 5. Geographic Analysis
-        if 'Country' in df.columns:
-            country_counts = df['Country'].value_counts()
-            total_country = country_counts.sum()
-            geographic_data = {}
-            for country, count in country_counts.items():
-                geographic_data[str(country)] = round((count / total_country) * 100, 1)
-        else:
-            geographic_data = {}
-        
-        # 6. Customer Segments (simplified)
-        if total_customers > 0:
-            customer_segments = {
-                'High Value': int(total_customers * 0.2),
-                'Medium Value': int(total_customers * 0.5),
-                'Low Value': int(total_customers * 0.3)
-            }
-        else:
-            customer_segments = {}
-        
-        # 7. Monthly Trends (if date available)
-        monthly_trends = []
-        if 'Date' in df.columns:
-            try:
-                df['Date'] = pd.to_datetime(df['Date'])
-                df['Month'] = df['Date'].dt.to_period('M')
-                monthly_data = df.groupby('Month')['Total_Revenue'].sum() if 'Total_Revenue' in df.columns else df.groupby('Month')['Price'].sum()
-                
-                for month, revenue in monthly_data.items():
-                    monthly_trends.append({
-                        'month': str(month),
-                        'revenue': float(revenue),
-                        'profit': float(revenue * 0.2)
-                    })
-            except:
-                monthly_trends = []
-        
-        # Compile dashboard data
         dashboard_data = {
-            'total_revenue': total_revenue,
-            'total_profit': total_profit,
-            'total_customers': total_customers,
-            'total_products': total_products,
-            'avg_order_value': avg_order_value,
-            'profit_margin': round((total_profit / total_revenue * 100), 1) if total_revenue > 0 else 0,
-            'top_products': top_products,
-            'customer_segments': customer_segments,
-            'geographic_data': geographic_data,
-            'monthly_trends': monthly_trends
+            'is_dynamic': True,
+            'kpis': kpis,
+            'widgets': widgets,
+            'schema_summary': schema_summary,
+            'total_rows': len(df),
+            'sample_rows': df.head(5).to_dict(orient='records')
         }
         
-        print(f"[SUCCESS] Dashboard data calculated: Revenue=${total_revenue:,.2f}, Customers={total_customers}, Products={total_products}")
-        
+        print(f"[SUCCESS] Dynamic dashboard built: {len(widgets)} widgets, {len(kpis)} KPIs")
         return jsonify({
             'success': True,
-            'data': dashboard_data
+            'data': _sanitize_for_json(dashboard_data)
         })
         
     except Exception as e:
-        print(f"[ERROR] Error calculating dashboard data: {e}")
+        print(f"[ERROR] Error calculating dynamic dashboard data: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@analytics_bp.route('/export/csv', methods=['GET'])
+def export_full_csv():
+    """Export the full transformed dataset as a downloadable CSV file"""
+    try:
+        df = load_transformed_data()
+        if df is None:
+            return jsonify({'error': 'No data found'}), 404
+        
+        import io
+        output = io.StringIO()
+        df.to_csv(output, index=False, encoding='utf-8')
+        output.seek(0)
+        
+        from flask import Response
+        return Response(
+            output.getvalue(),
+            mimetype='text/csv',
+            headers={
+                'Content-Disposition': 'attachment; filename=datawhiz_full_export.csv',
+                'Content-Type': 'text/csv; charset=utf-8'
+            }
+        )
+    except Exception as e:
+        print(f"[ERROR] CSV export failed: {e}")
+        return jsonify({'error': str(e)}), 500
+
+@analytics_bp.route('/export/ai-report', methods=['GET'])
+def export_ai_report():
+    """Generate an AI-powered comprehensive report with executive summary, insights, and recommendations"""
+    try:
+        from app.core.ai_handler import generate_pdf_report_content
+        
+        print("[INFO] Generating AI-powered report...")
+        df = load_transformed_data()
+        if df is None:
+            return jsonify({'error': 'No data found'}), 404
+        
+        semantics = infer_column_semantics(df.copy())
+        widgets = build_dynamic_widgets(df.copy(), semantics)
+        kpis = build_basic_kpis(df.copy(), semantics)
+        schema_summary = {k: v for k, v in semantics.items() if len(v) > 0}
+        sample_rows = df.head(5).to_dict(orient='records')
+        
+        # Generate AI report content
+        report = generate_pdf_report_content(
+            kpis=kpis,
+            widgets=widgets,
+            schema=schema_summary,
+            total_rows=len(df),
+            sample_rows=sample_rows
+        )
+        
+        # Also include widget data for chart rendering context
+        widget_data = []
+        for w in widgets:
+            widget_data.append({
+                'title': w.get('title', ''),
+                'type': w.get('type', ''),
+                'description': w.get('description', ''),
+                'labels': (w.get('labels', []) or [])[:10],
+                'data': (w.get('data', []) or [])[:10]
+            })
+        
+        result = {
+            'success': True,
+            'report': _sanitize_for_json(report),
+            'kpis': kpis,
+            'widgets': widget_data,
+            'total_rows': len(df),
+            'column_count': len(df.columns)
+        }
+        
+        print("[SUCCESS] AI report generated successfully")
+        return jsonify(result)
+        
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        print(f"[ERROR] AI report generation failed: {e}")
         return jsonify({'error': str(e)}), 500
 
 @analytics_bp.route('/run-analysis', methods=['POST'])
@@ -2394,4 +2667,1006 @@ def get_time_series_analysis():
         
     except Exception as e:
         print(f"[ERROR] Error analyzing time series: {e}")
+        return jsonify({'error': str(e)}), 500
+
+# ==================== Advanced ML/DL Models Endpoints ====================
+
+@analytics_bp.route('/ml/arima-forecast', methods=['POST'])
+def arima_forecast_endpoint():
+    """ARIMA time series forecasting"""
+    try:
+        data = request.get_json()
+        filename = data.get('filename')
+        periods = data.get('periods', 30)
+        order = tuple(data.get('order', [1, 1, 1]))
+        
+        if not filename:
+            return jsonify({'error': 'Filename required'}), 400
+        
+        df = load_transformed_data()
+        if df is None:
+            return jsonify({'error': 'No transformed data found'}), 404
+        
+        # Detect date and value columns
+        date_col = None
+        value_col = None
+        
+        for col in df.columns:
+            col_lower = col.lower()
+            if date_col is None and ('date' in col_lower or 'time' in col_lower):
+                date_col = col
+            elif value_col is None and any(x in col_lower for x in ['revenue', 'sales', 'value', 'amount', 'price']):
+                value_col = col
+        
+        if not date_col or not value_col:
+            return jsonify({'error': 'Could not detect date or value columns'}), 400
+        
+        from app.api.ml_models import arima_forecast
+        result = arima_forecast(df, date_col, value_col, periods, order)
+        
+        if 'error' in result:
+            return jsonify(result), 400
+        
+        return jsonify({
+            'success': True,
+            'forecast': result
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@analytics_bp.route('/ml/prophet-forecast', methods=['POST'])
+def prophet_forecast_endpoint():
+    """Prophet time series forecasting"""
+    try:
+        data = request.get_json()
+        filename = data.get('filename')
+        periods = data.get('periods', 30)
+        
+        if not filename:
+            return jsonify({'error': 'Filename required'}), 400
+        
+        df = load_transformed_data()
+        if df is None:
+            return jsonify({'error': 'No transformed data found'}), 404
+        
+        # Detect date and value columns
+        date_col = None
+        value_col = None
+        
+        for col in df.columns:
+            col_lower = col.lower()
+            if date_col is None and ('date' in col_lower or 'time' in col_lower):
+                date_col = col
+            elif value_col is None and any(x in col_lower for x in ['revenue', 'sales', 'value', 'amount', 'price']):
+                value_col = col
+        
+        if not date_col or not value_col:
+            return jsonify({'error': 'Could not detect date or value columns'}), 400
+        
+        from app.api.ml_models import prophet_forecast
+        result = prophet_forecast(df, date_col, value_col, periods)
+        
+        if 'error' in result:
+            return jsonify(result), 400
+        
+        return jsonify({
+            'success': True,
+            'forecast': result
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@analytics_bp.route('/ml/lstm-forecast', methods=['POST'])
+def lstm_forecast_endpoint():
+    """LSTM neural network forecasting"""
+    try:
+        data = request.get_json()
+        filename = data.get('filename')
+        periods = data.get('periods', 30)
+        lookback = data.get('lookback', 60)
+        epochs = data.get('epochs', 50)
+        
+        if not filename:
+            return jsonify({'error': 'Filename required'}), 400
+        
+        df = load_transformed_data()
+        if df is None:
+            return jsonify({'error': 'No transformed data found'}), 404
+        
+        # Detect date and value columns
+        date_col = None
+        value_col = None
+        
+        for col in df.columns:
+            col_lower = col.lower()
+            if date_col is None and ('date' in col_lower or 'time' in col_lower):
+                date_col = col
+            elif value_col is None and any(x in col_lower for x in ['revenue', 'sales', 'value', 'amount', 'price']):
+                value_col = col
+        
+        if not date_col or not value_col:
+            return jsonify({'error': 'Could not detect date or value columns'}), 400
+        
+        from app.api.ml_models import lstm_forecast
+        result = lstm_forecast(df, date_col, value_col, periods, lookback, epochs)
+        
+        if 'error' in result:
+            return jsonify(result), 400
+        
+        return jsonify({
+            'success': True,
+            'forecast': result
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@analytics_bp.route('/ml/cnn-anomaly', methods=['POST'])
+def cnn_anomaly_endpoint():
+    """CNN-based anomaly detection"""
+    try:
+        data = request.get_json()
+        filename = data.get('filename')
+        value_cols = data.get('value_cols', [])
+        threshold_percentile = data.get('threshold_percentile', 95)
+        
+        if not filename:
+            return jsonify({'error': 'Filename required'}), 400
+        
+        df = load_transformed_data()
+        if df is None:
+            return jsonify({'error': 'No transformed data found'}), 404
+        
+        # Auto-detect value columns if not provided
+        if not value_cols:
+            numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+            value_cols = numeric_cols[:5]  # Use first 5 numeric columns
+        
+        if not value_cols:
+            return jsonify({'error': 'No suitable columns for anomaly detection'}), 400
+        
+        from app.api.ml_models import cnn_anomaly_detection
+        result = cnn_anomaly_detection(df, value_cols, threshold_percentile)
+        
+        if 'error' in result:
+            return jsonify(result), 400
+        
+        return jsonify({
+            'success': True,
+            'anomaly_detection': result
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+
+@analytics_bp.route('/ml/autoencoder-anomaly', methods=['POST'])
+def autoencoder_anomaly_endpoint():
+    """Autoencoder-based anomaly detection"""
+    try:
+        data = request.get_json()
+        filename = data.get('filename')
+        value_cols = data.get('value_cols', [])
+        encoding_dim = data.get('encoding_dim', 32)
+        threshold_percentile = data.get('threshold_percentile', 95)
+        
+        if not filename:
+            return jsonify({'error': 'Filename required'}), 400
+        
+        df = load_transformed_data()
+        if df is None:
+            return jsonify({'error': 'No transformed data found'}), 404
+        
+        # Auto-detect value columns if not provided
+        if not value_cols:
+            numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+            value_cols = numeric_cols[:5]  # Use first 5 numeric columns
+        
+        if not value_cols:
+            return jsonify({'error': 'No suitable columns for anomaly detection'}), 400
+        
+        from app.api.ml_models import autoencoder_anomaly_detection
+        result = autoencoder_anomaly_detection(df, value_cols, encoding_dim, threshold_percentile)
+        
+        if 'error' in result:
+            return jsonify(result), 400
+        
+        return jsonify({
+            'success': True,
+            'anomaly_detection': result
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# trigger reload
+
+
+@analytics_bp.route('/capabilities', methods=['GET'])
+def get_dynamic_capabilities():
+    """
+    Dynamically discover all supported analysis modules based on the uploaded dataset.
+    This intelligently enables/disables sections like HR, Sales, Forecasting, etc.
+    """
+    try:
+        print("[INFO] Discovering dynamic capabilities...")
+        df = load_transformed_data()
+        if df is None:
+            return jsonify({'error': 'No data found. Please upload a file first.'}), 404
+            
+        semantics = infer_column_semantics(df.copy())
+        
+        # Determine dataset properties
+        has_monetary = len(semantics.get('monetary', [])) > 0
+        has_quantity = len([c for c in df.columns if 'quant' in str(c).lower() or 'qty' in str(c).lower()]) > 0
+        has_date = len(semantics.get('date', [])) > 0
+        has_entity = len(semantics.get('entity_id', [])) > 0
+        
+        has_hr_keywords = any(kw in str(c).lower() for c in df.columns for kw in ['salary', 'department', 'role', 'employee', 'title', 'attrition'])
+        has_sales_keywords = any(kw in str(c).lower() for c in df.columns for kw in ['price', 'revenue', 'sales', 'order', 'profit'])
+        has_customer_keywords = any(kw in str(c).lower() for c in df.columns for kw in ['customer', 'client', 'user'])
+        has_product_keywords = any(kw in str(c).lower() for c in df.columns for kw in ['product', 'item', 'category', 'sku'])
+        
+        categories = []
+        
+        # 1. EDA (Always available)
+        categories.append({
+            "id": "eda",
+            "title": "Exploratory Data Analysis (EDA)",
+            "icon": "🔍",
+            "items": [
+                {"id": "data_overview", "title": "Data Overview", "desc": "Basic statistics and dataset structure", "icon": "📊"},
+                {"id": "distribution_analysis", "title": "Distribution Analysis", "desc": "Histograms for all numerical features", "icon": "📈"},
+                {"id": "correlation_matrix", "title": "Correlation Matrix", "desc": "Deep relationship mapping between variables", "icon": "🔗"},
+                {"id": "missing_data_analysis", "title": "Missing Data Analysis", "desc": "Null value distribution maps", "icon": "📋"},
+                {"id": "box_plots", "title": "Box Plots", "desc": "Quartile analysis and outlier visualization", "icon": "📦"},
+                {"id": "scatter_plots", "title": "Scatter Plots", "desc": "Cross-variable relationship patterns", "icon": "🎯"},
+                {"id": "categorical_analysis", "title": "Categorical Frequency", "desc": "Bar charts for text-based categories", "icon": "📊"}
+            ]
+        })
+        if has_date:
+            categories[0]['items'].append({"id": "time_series_analysis", "title": "Time Series Profiling", "desc": "Temporal trends over time", "icon": "⏰"})
+
+        # 2. Advanced / ML (Always available but adapts)
+        ml_items = [
+            {"id": "anomaly_detection", "title": "Generic Anomaly Detection", "desc": "Find outliers in numeric data", "icon": "🔎"},
+            {"id": "customer_segmentation", "title": "Data Segmentation", "desc": "K-Means clustering to group similar rows", "icon": "🧩"},
+            {"id": "churn_prediction", "title": "Target Classification", "desc": "Predict categories using Machine Learning", "icon": "🚪"}
+        ]
+        if has_date and len(semantics.get('numeric', [])) > 0:
+            ml_items.append({"id": "demand_forecasting", "title": "Time-Series Forecasting", "desc": "Future predictions (ARIMA/Prophet)", "icon": "📈"})
+            
+        categories.append({
+            "id": "ml",
+            "title": "Predictive Models",
+            "icon": "🧠",
+            "items": ml_items
+        })
+        
+        # 3. Sales & Revenue
+        if has_sales_keywords or (has_monetary and has_quantity):
+            categories.append({
+                "id": "revenue",
+                "title": "Revenue & Sales Analysis",
+                "icon": "💵",
+                "items": [
+                    {"id": "total_revenue", "title": "Total Revenue", "desc": "Sum of all monetary transactions", "icon": "💰"},
+                    {"id": "avg_order_value", "title": "Average Order Value (AOV)", "desc": "Revenue divided by transactions", "icon": "🧮"},
+                    {"id": "revenue_growth", "title": "Revenue Growth Rates", "desc": "MoM and YoY growth trends", "icon": "📈"},
+                    {"id": "revenue_volatility", "title": "Revenue Volatility", "desc": "Variability and stability over time", "icon": "📉"}
+                ]
+            })
+            if has_date:
+                categories[-1]['items'].append({"id": "revenue_trends", "title": "Revenue Trends", "desc": "Daily/Weekly/Monthly time-series", "icon": "📊"})
+                categories[-1]['items'].append({"id": "seasonal_analysis", "title": "Seasonal Analysis", "desc": "Seasonality effects and cycles", "icon": "📆"})
+                categories[-1]['items'].append({"id": "peak_periods", "title": "Peak Periods", "desc": "Identify high and low demand windows", "icon": "⏰"})
+
+        # 4. Customer Analytics
+        if has_customer_keywords or has_entity:
+            categories.append({
+                "id": "customer",
+                "title": "Customer Analytics",
+                "icon": "👥",
+                "items": [
+                    {"id": "rfm_analysis", "title": "RFM Analysis", "desc": "Recency, Frequency, Monetary segments", "icon": "🔖"},
+                    {"id": "customer_clv", "title": "Lifetime Value (CLV)", "desc": "Projected value across lifecycle", "icon": "💎"},
+                    {"id": "customer_geo", "title": "Geographic Analysis", "desc": "Distribution and clusters by region", "icon": "🗺️"},
+                    {"id": "customer_churn", "title": "Churn Prediction", "desc": "At-risk customers and factors", "icon": "⚠️"}
+                ]
+            })
+            
+        # 5. Product & Inventory
+        if has_product_keywords:
+            categories.append({
+                "id": "product",
+                "title": "Product Performance",
+                "icon": "📦",
+                "items": [
+                    {"id": "top_products", "title": "Top Products", "desc": "Best performers by value", "icon": "🏆"},
+                    {"id": "category_analysis", "title": "Category Analysis", "desc": "Breakdown by product categories", "icon": "🗂️"},
+                    {"id": "cross_selling", "title": "Cross-selling", "desc": "Frequently bought together items", "icon": "➕"},
+                    {"id": "market_basket", "title": "Market Basket Analysis", "desc": "Association rules and affinities", "icon": "🧺"}
+                ]
+            })
+            
+        # 6. HR & Employee
+        if has_hr_keywords:
+            categories.append({
+                "id": "hr",
+                "title": "HR & Employee Analytics",
+                "icon": "👔",
+                "items": [
+                    {"id": "salary_distribution", "title": "Salary Benchmarking", "desc": "Distribution of employee salaries", "icon": "💵"},
+                    {"id": "department_headcount", "title": "Headcount by Department", "desc": "Employee distribution across teams", "icon": "🏢"},
+                    {"id": "attrition_risk", "title": "Attrition Risk Profiling", "desc": "Identify factors causing turnover", "icon": "⚠️"},
+                    {"id": "compensation_equity", "title": "Compensation Equity", "desc": "Pay gaps and salary fairness", "icon": "⚖️"}
+                ]
+            })
+
+        print(f"[SUCCESS] Capabilities discovered: {len(categories)} categories")
+        return jsonify({
+            'success': True,
+            'categories': categories
+        })
+        
+    except Exception as e:
+        import traceback
+        print(f"[ERROR] Error determining capabilities: {e}")
+        print(traceback.format_exc())
+        return jsonify({'error': str(e)}), 500
+
+
+
+def select_ml_features(df, numeric_cols, max_features=3):
+    """
+    AutoML Feature Selection:
+    1. Removes columns with zero or near-zero variance.
+    2. Drops highly correlated features to prevent multicollinearity.
+    3. Returns the top dynamically selected columns.
+    """
+    import pandas as pd
+    import numpy as np
+    
+    if not numeric_cols: return []
+    
+    df_clean = df[numeric_cols].dropna()
+    if len(df_clean) < 10: return numeric_cols[:max_features]
+    
+    # 1. Drop low variance
+    variances = df_clean.var()
+    valid_cols = variances[variances > 1e-4].index.tolist()
+    if not valid_cols: return numeric_cols[:max_features]
+    
+    df_clean = df_clean[valid_cols]
+    
+    # 2. Filter highly correlated columns
+    corr_matrix = df_clean.corr().abs()
+    upper_tri = corr_matrix.where(np.triu(np.ones(corr_matrix.shape), k=1).astype(bool))
+    to_drop = [column for column in upper_tri.columns if any(upper_tri[column] > 0.85)]
+    
+    final_cols = [c for c in valid_cols if c not in to_drop]
+    
+    if len(final_cols) == 0:
+        final_cols = valid_cols
+        
+    return final_cols[:max_features]
+
+@analytics_bp.route('/dynamic-run', methods=['POST'])
+
+def dynamic_run_analysis():
+    """
+    Universal execution engine for dynamic capabilities.
+    Executes standard operations based on analysis ID.
+    """
+    try:
+        data = request.get_json()
+        analysis_id = data.get('analysis_id')
+        
+        df = load_transformed_data()
+        if df is None:
+            return jsonify({'error': 'No data found'}), 404
+            
+        semantics = infer_column_semantics(df.copy())
+        result_data = []
+        labels = []
+        chart_type = 'bar'
+        title = analysis_id.replace('_', ' ').title()
+        
+        # Determine the best columns to use
+        num_col = semantics['numeric'][0] if semantics.get('numeric') else None
+        monetary_col = semantics['monetary'][0] if semantics.get('monetary') else num_col
+        cat_col = semantics['categorical'][0] if semantics.get('categorical') else None
+        date_col = semantics['date'][0] if semantics.get('date') else None
+        
+        # --- SALES & REVENUE ---
+        if analysis_id == 'total_revenue' and monetary_col:
+            total = float(df[monetary_col].sum())
+            avg = float(df[monetary_col].mean())
+            median = float(df[monetary_col].median())
+            count = len(df)
+            max_val = float(df[monetary_col].max())
+            min_val = float(df[monetary_col].min())
+            std = float(df[monetary_col].std())
+            top_by_cat = {}
+            if cat_col:
+                top_by_cat = df.groupby(cat_col)[monetary_col].sum().nlargest(5).to_dict()
+                top_by_cat = {str(k): round(v, 2) for k, v in top_by_cat.items()}
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Revenue Analysis',
+                'kpis': [
+                    {'label': 'Total Revenue', 'value': f"${total:,.2f}", 'icon': 'fa-dollar-sign'},
+                    {'label': 'Avg Transaction', 'value': f"${avg:,.2f}", 'icon': 'fa-receipt'},
+                    {'label': 'Median Transaction', 'value': f"${median:,.2f}", 'icon': 'fa-chart-line'},
+                    {'label': 'Total Transactions', 'value': f"{count:,}", 'icon': 'fa-shopping-cart'},
+                ],
+                'insights': [
+                    f"Highest single transaction: ${max_val:,.2f}",
+                    f"Lowest transaction: ${min_val:,.2f}",
+                    f"Standard deviation: ${std:,.2f}",
+                    f"Revenue spread (max-min): ${max_val - min_val:,.2f}",
+                ],
+                'details': top_by_cat,
+                'details_title': f'Top Revenue by {cat_col}' if cat_col else '',
+            })
+        elif analysis_id == 'avg_order_value' and monetary_col:
+            avg = float(df[monetary_col].mean())
+            median = float(df[monetary_col].median())
+            q25 = float(df[monetary_col].quantile(0.25))
+            q75 = float(df[monetary_col].quantile(0.75))
+            count = len(df)
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Average Order Value Analysis',
+                'kpis': [
+                    {'label': 'Mean Order Value', 'value': f"${avg:,.2f}", 'icon': 'fa-calculator'},
+                    {'label': 'Median Order Value', 'value': f"${median:,.2f}", 'icon': 'fa-balance-scale'},
+                    {'label': '25th Percentile', 'value': f"${q25:,.2f}", 'icon': 'fa-arrow-down'},
+                    {'label': '75th Percentile', 'value': f"${q75:,.2f}", 'icon': 'fa-arrow-up'},
+                ],
+                'insights': [
+                    f"Total orders analyzed: {count:,}",
+                    f"IQR (middle 50%): ${q25:,.2f} — ${q75:,.2f}",
+                    f"Difference mean vs median: ${abs(avg - median):,.2f}",
+                ],
+            })
+        elif analysis_id == 'revenue_growth' and monetary_col and date_col:
+            import pandas as pd
+            df[date_col] = pd.to_datetime(df[date_col])
+            monthly = df.groupby(df[date_col].dt.to_period('M'))[monetary_col].sum().reset_index()
+            monthly[date_col] = monthly[date_col].astype(str)
+            labels = monthly[date_col].tolist()
+            vals = monthly[monetary_col].tolist()
+            growth = ((vals[-1] - vals[0]) / vals[0] * 100) if len(vals) > 1 and vals[0] != 0 else 0
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Revenue Growth Analysis',
+                'kpis': [
+                    {'label': 'First Period', 'value': f"${vals[0]:,.0f}", 'icon': 'fa-calendar-alt'},
+                    {'label': 'Last Period', 'value': f"${vals[-1]:,.0f}", 'icon': 'fa-calendar-check'},
+                    {'label': 'Overall Growth', 'value': f"{growth:+.1f}%", 'icon': 'fa-chart-line'},
+                    {'label': 'Periods Analyzed', 'value': str(len(vals)), 'icon': 'fa-clock'},
+                ],
+                'insights': [
+                    f"Peak month revenue: ${max(vals):,.0f}",
+                    f"Lowest month revenue: ${min(vals):,.0f}",
+                    f"Average monthly revenue: ${sum(vals)/len(vals):,.0f}",
+                ],
+                'chart': {'labels': labels, 'data': vals, 'chart_type': 'line'},
+            })
+        elif analysis_id == 'revenue_trends' and monetary_col and date_col:
+            import pandas as pd
+            df[date_col] = pd.to_datetime(df[date_col])
+            daily = df.groupby(df[date_col].dt.date)[monetary_col].sum().reset_index()
+            labels = [str(x) for x in daily[date_col].tolist()]
+            vals = daily[monetary_col].tolist()
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Revenue Trends',
+                'kpis': [
+                    {'label': 'Days Analyzed', 'value': str(len(vals)), 'icon': 'fa-calendar'},
+                    {'label': 'Daily Average', 'value': f"${sum(vals)/len(vals):,.0f}", 'icon': 'fa-chart-bar'},
+                    {'label': 'Best Day', 'value': f"${max(vals):,.0f}", 'icon': 'fa-arrow-up'},
+                    {'label': 'Worst Day', 'value': f"${min(vals):,.0f}", 'icon': 'fa-arrow-down'},
+                ],
+                'chart': {'labels': labels[-30:], 'data': vals[-30:], 'chart_type': 'line'},
+            })
+            
+        # --- HR & EMPLOYEE ---
+        elif analysis_id == 'salary_distribution' and monetary_col:
+            import numpy as np
+            stats = df[monetary_col].describe()
+            counts, bins = np.histogram(df[monetary_col].dropna(), bins=10)
+            chart_labels = [f"${int(bins[i])}-${int(bins[i+1])}" for i in range(len(bins)-1)]
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Salary Distribution',
+                'kpis': [
+                    {'label': 'Average Salary', 'value': f"${stats['mean']:,.0f}", 'icon': 'fa-money-bill'},
+                    {'label': 'Median Salary', 'value': f"${stats['50%']:,.0f}", 'icon': 'fa-balance-scale'},
+                    {'label': 'Salary Range', 'value': f"${stats['min']:,.0f} - ${stats['max']:,.0f}", 'icon': 'fa-arrows-alt-h'},
+                    {'label': 'Std Deviation', 'value': f"${stats['std']:,.0f}", 'icon': 'fa-chart-area'},
+                ],
+                'chart': {'labels': chart_labels, 'data': counts.tolist(), 'chart_type': 'bar'},
+            })
+        elif analysis_id == 'department_headcount' and cat_col:
+            counts = df[cat_col].value_counts().head(10)
+            total = len(df)
+            return jsonify({'success': True, 'type': 'rich', 'title': f'Headcount by {cat_col}',
+                'kpis': [
+                    {'label': 'Total Records', 'value': f"{total:,}", 'icon': 'fa-users'},
+                    {'label': 'Categories', 'value': str(df[cat_col].nunique()), 'icon': 'fa-sitemap'},
+                    {'label': 'Largest Group', 'value': f"{counts.index[0]}: {counts.values[0]:,}", 'icon': 'fa-crown'},
+                    {'label': 'Smallest Group', 'value': f"{counts.index[-1]}: {counts.values[-1]:,}", 'icon': 'fa-minus'},
+                ],
+                'details': {str(k): int(v) for k, v in counts.items()},
+                'details_title': f'{cat_col} Breakdown',
+                'chart': {'labels': counts.index.astype(str).tolist(), 'data': counts.values.tolist(), 'chart_type': 'doughnut'},
+            })
+
+        # --- PRODUCT ---
+        elif analysis_id == 'top_products' and cat_col and monetary_col:
+            top = df.groupby(cat_col)[monetary_col].agg(['sum','mean','count']).nlargest(10, 'sum')
+            return jsonify({'success': True, 'type': 'rich', 'title': f'Top Performing {cat_col}',
+                'kpis': [
+                    {'label': 'Top Item', 'value': str(top.index[0]), 'icon': 'fa-trophy'},
+                    {'label': 'Top Revenue', 'value': f"${top['sum'].iloc[0]:,.0f}", 'icon': 'fa-dollar-sign'},
+                    {'label': 'Unique Items', 'value': str(df[cat_col].nunique()), 'icon': 'fa-boxes'},
+                    {'label': 'Avg per Item', 'value': f"${top['mean'].iloc[0]:,.0f}", 'icon': 'fa-calculator'},
+                ],
+                'details': {str(k): f"${v:,.0f}" for k, v in top['sum'].items()},
+                'details_title': f'Revenue by {cat_col}',
+                'chart': {'labels': top.index.astype(str).tolist(), 'data': top['sum'].tolist(), 'chart_type': 'bar'},
+            })
+        elif analysis_id == 'category_analysis' and cat_col:
+            counts = df[cat_col].value_counts().head(10)
+            total = counts.sum()
+            return jsonify({'success': True, 'type': 'rich', 'title': f'Category Analysis: {cat_col}',
+                'kpis': [
+                    {'label': 'Total Records', 'value': f"{total:,}", 'icon': 'fa-database'},
+                    {'label': 'Unique Categories', 'value': str(df[cat_col].nunique()), 'icon': 'fa-tags'},
+                    {'label': 'Most Common', 'value': str(counts.index[0]), 'icon': 'fa-star'},
+                    {'label': 'Most Common %', 'value': f"{counts.values[0]/total*100:.1f}%", 'icon': 'fa-percentage'},
+                ],
+                'details': {str(k): f"{v:,} ({v/total*100:.1f}%)" for k, v in counts.items()},
+                'details_title': 'Category Distribution',
+                'chart': {'labels': counts.index.astype(str).tolist(), 'data': counts.values.tolist(), 'chart_type': 'doughnut'},
+            })
+
+        # --- MACHINE LEARNING ---
+        elif analysis_id == 'customer_segmentation' and len(semantics.get('numeric', [])) >= 2:
+            from sklearn.cluster import KMeans
+            from sklearn.preprocessing import StandardScaler
+            best_features = select_ml_features(df, semantics['numeric'], max_features=4)
+            features = df[best_features].dropna()
+            if len(features) > 10 and len(best_features) >= 2:
+                scaler = StandardScaler()
+                scaled = scaler.fit_transform(features)
+                kmeans = KMeans(n_clusters=3, random_state=42)
+                clusters = kmeans.fit_predict(scaled)
+                features_with_cluster = features.copy()
+                features_with_cluster['Cluster'] = clusters
+                import numpy as np
+                unique, counts = np.unique(clusters, return_counts=True)
+                seg_profiles = {}
+                for c in unique:
+                    seg_data = features_with_cluster[features_with_cluster['Cluster'] == c]
+                    seg_profiles[f"Segment {c+1}"] = {col: round(float(seg_data[col].mean()), 2) for col in best_features}
+                return jsonify({'success': True, 'type': 'rich', 'title': 'Customer Segmentation (K-Means)',
+                    'kpis': [
+                        {'label': 'Segments Found', 'value': str(len(unique)), 'icon': 'fa-layer-group'},
+                        {'label': 'Data Points', 'value': f"{len(features):,}", 'icon': 'fa-database'},
+                        {'label': 'Features Used', 'value': ', '.join(best_features[:3]), 'icon': 'fa-cogs'},
+                        {'label': 'Largest Segment', 'value': f"Seg {np.argmax(counts)+1}: {max(counts):,}", 'icon': 'fa-users'},
+                    ],
+                    'insights': [f"Segment {i+1}: {counts[i]:,} records ({counts[i]/len(features)*100:.1f}%)" for i in unique],
+                    'details': seg_profiles,
+                    'details_title': 'Segment Average Profiles',
+                    'chart': {'labels': [f"Segment {i+1}" for i in unique], 'data': counts.tolist(), 'chart_type': 'pie'},
+                })
+            else:
+                return jsonify({'error': 'Not enough variable variance for segmentation'}), 400
+
+        elif analysis_id == 'anomaly_detection' and len(semantics.get('numeric', [])) >= 1:
+            from sklearn.ensemble import IsolationForest
+            from sklearn.preprocessing import StandardScaler
+            best_features = select_ml_features(df, semantics['numeric'], max_features=3)
+            features = df[best_features].dropna()
+            if len(features) > 20:
+                scaler = StandardScaler()
+                scaled = scaler.fit_transform(features)
+                iso = IsolationForest(contamination=0.05, random_state=42)
+                preds = iso.fit_predict(scaled)
+                scores = iso.decision_function(scaled)
+                anomalies = int(len(preds[preds == -1]))
+                normal = int(len(preds[preds == 1]))
+                total = anomalies + normal
+                # Top anomalous records
+                features_scored = features.copy()
+                features_scored['anomaly_score'] = scores
+                top_anomalies = features_scored.nsmallest(5, 'anomaly_score')
+                top_list = []
+                for _, row in top_anomalies.iterrows():
+                    top_list.append({col: round(float(row[col]), 2) for col in best_features})
+                return jsonify({'success': True, 'type': 'rich', 'title': 'Anomaly Detection (Isolation Forest)',
+                    'kpis': [
+                        {'label': 'Total Analyzed', 'value': f"{total:,}", 'icon': 'fa-search'},
+                        {'label': 'Anomalies Found', 'value': f"{anomalies:,}", 'icon': 'fa-exclamation-triangle'},
+                        {'label': 'Anomaly Rate', 'value': f"{anomalies/total*100:.1f}%", 'icon': 'fa-percentage'},
+                        {'label': 'Normal Records', 'value': f"{normal:,}", 'icon': 'fa-check-circle'},
+                    ],
+                    'insights': [
+                        f"Method: Isolation Forest with 5% contamination threshold",
+                        f"Features analyzed: {', '.join(best_features)}",
+                        f"Anomaly score range: {float(scores.min()):.3f} to {float(scores.max()):.3f}",
+                    ],
+                    'details': {f"Anomaly #{i+1}": row_data for i, row_data in enumerate(top_list)},
+                    'details_title': 'Top 5 Most Anomalous Records',
+                    'chart': {'labels': ['Normal', 'Anomalies'], 'data': [normal, anomalies], 'chart_type': 'doughnut'},
+                })
+            else:
+                return jsonify({'error': 'Not enough data for anomaly detection'}), 400
+
+        elif analysis_id == 'demand_forecasting' and date_col and num_col:
+            import pandas as pd
+            df_ts = df.dropna(subset=[date_col, num_col]).copy()
+            df_ts[date_col] = pd.to_datetime(df_ts[date_col], errors='coerce')
+            df_ts = df_ts.dropna(subset=[date_col])
+            daily = df_ts.groupby(df_ts[date_col].dt.date)[num_col].sum().reset_index()
+            daily = daily.sort_values(date_col)
+            if len(daily) > 7:
+                daily['Rolling_Avg'] = daily[num_col].rolling(window=7, min_periods=1).mean()
+                vals = daily[num_col].tolist()
+                forecast = daily['Rolling_Avg'].round(2).tolist()
+                labels = [str(x) for x in daily[date_col].tolist()]
+                avg_demand = sum(vals) / len(vals)
+                last_7_avg = sum(vals[-7:]) / min(7, len(vals))
+                trend = ((last_7_avg - avg_demand) / avg_demand * 100) if avg_demand != 0 else 0
+                return jsonify({'success': True, 'type': 'rich', 'title': f'Demand Forecasting ({num_col})',
+                    'kpis': [
+                        {'label': 'Overall Avg Demand', 'value': f"{avg_demand:,.0f}", 'icon': 'fa-chart-bar'},
+                        {'label': 'Recent 7-Day Avg', 'value': f"{last_7_avg:,.0f}", 'icon': 'fa-clock'},
+                        {'label': 'Trend', 'value': f"{trend:+.1f}%", 'icon': 'fa-arrow-trend-up' if trend > 0 else 'fa-arrow-trend-down'},
+                        {'label': 'Days Analyzed', 'value': str(len(vals)), 'icon': 'fa-calendar'},
+                    ],
+                    'insights': [
+                        f"Peak demand: {max(vals):,.0f} on {labels[vals.index(max(vals))]}",
+                        f"Lowest demand: {min(vals):,.0f}",
+                        f"7-day rolling average used for smoothing",
+                    ],
+                    'chart': {'labels': labels[-30:], 'data': forecast[-30:], 'chart_type': 'line'},
+                })
+            else:
+                return jsonify({'error': 'At least 7 days of data required'}), 400
+
+        elif analysis_id in ['churn_prediction', 'customer_churn']:
+            binary_cols = [c for c in df.columns if df[c].nunique() == 2]
+            if binary_cols and len(semantics.get('numeric', [])) >= 1:
+                target_col = binary_cols[0]
+                from sklearn.ensemble import RandomForestClassifier
+                features = df[semantics['numeric']].dropna()
+                target = df.loc[features.index, target_col]
+                target_encoded = target.astype('category').cat.codes
+                if len(features) > 20:
+                    clf = RandomForestClassifier(n_estimators=50, random_state=42)
+                    clf.fit(features, target_encoded)
+                    importances = clf.feature_importances_
+                    feat_imp = sorted(zip(semantics['numeric'], importances), key=lambda x: x[1], reverse=True)
+                    churn_rate = float(target_encoded.mean()) * 100
+                    churn_count = int(target_encoded.sum())
+                    return jsonify({'success': True, 'type': 'rich', 'title': f'Churn/Risk Prediction ({target_col})',
+                        'kpis': [
+                            {'label': 'Churn/Risk Rate', 'value': f"{churn_rate:.1f}%", 'icon': 'fa-user-minus'},
+                            {'label': 'At-Risk Count', 'value': f"{churn_count:,}", 'icon': 'fa-exclamation-circle'},
+                            {'label': 'Total Customers', 'value': f"{len(features):,}", 'icon': 'fa-users'},
+                            {'label': 'Top Risk Factor', 'value': feat_imp[0][0], 'icon': 'fa-bullseye'},
+                        ],
+                        'insights': [f"{name}: importance {imp:.3f}" for name, imp in feat_imp[:5]],
+                        'details': {name: f"{imp:.4f}" for name, imp in feat_imp},
+                        'details_title': 'Feature Importance Ranking',
+                        'chart': {'labels': [f[0] for f in feat_imp[:8]], 'data': [round(f[1], 4) for f in feat_imp[:8]], 'chart_type': 'bar'},
+                    })
+                else:
+                    return jsonify({'error': 'Not enough data to train prediction model'}), 400
+            else:
+                return jsonify({'error': 'No binary target column found for classification'}), 400
+
+        elif analysis_id in ['recommendation_system', 'market_basket', 'market_basket_analysis']:
+            import pandas as pd
+            if len(semantics.get('categorical', [])) >= 2:
+                cat1 = semantics['categorical'][0]
+                cat2 = semantics['categorical'][1]
+                co_occur = pd.crosstab(df[cat1], df[cat2])
+                max_val = co_occur.values.max()
+                if max_val > 0:
+                    affinity = co_occur.sum(axis=0).nlargest(10)
+                    return jsonify({'success': True, 'type': 'rich', 'title': f'Market Basket: {cat1} × {cat2}',
+                        'kpis': [
+                            {'label': f'Unique {cat1}', 'value': str(df[cat1].nunique()), 'icon': 'fa-shopping-bag'},
+                            {'label': f'Unique {cat2}', 'value': str(df[cat2].nunique()), 'icon': 'fa-box'},
+                            {'label': 'Strongest Association', 'value': str(affinity.index[0]), 'icon': 'fa-link'},
+                            {'label': 'Co-occurrence Score', 'value': f"{int(affinity.values[0]):,}", 'icon': 'fa-chart-bar'},
+                        ],
+                        'details': {str(k): int(v) for k, v in affinity.items()},
+                        'details_title': 'Association Frequency',
+                        'chart': {'labels': affinity.index.astype(str).tolist(), 'data': affinity.values.tolist(), 'chart_type': 'bar'},
+                    })
+                else:
+                    return jsonify({'error': 'No significant relationships found'}), 400
+            else:
+                return jsonify({'error': 'Market Basket requires multiple categorical columns'}), 400
+
+        # --- SEASONAL ANALYSIS (monthly revenue patterns) ---
+        elif analysis_id == 'seasonal_analysis' and date_col and monetary_col:
+            import pandas as pd
+            df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+            df = df.dropna(subset=[date_col])
+            df['_month'] = df[date_col].dt.month
+            monthly = df.groupby('_month')[monetary_col].agg(['sum','mean','count'])
+            month_names = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+            peak_month = monthly['sum'].idxmax()
+            low_month = monthly['sum'].idxmin()
+            details = {}
+            chart_labels, chart_data = [], []
+            for m in sorted(monthly.index):
+                name = month_names[m-1] if 1 <= m <= 12 else str(m)
+                details[name] = f"Revenue: ${monthly.loc[m,'sum']:,.0f} | Orders: {int(monthly.loc[m,'count']):,}"
+                chart_labels.append(name)
+                chart_data.append(round(float(monthly.loc[m,'sum']), 2))
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Seasonal Revenue Patterns',
+                'kpis': [
+                    {'label': 'Peak Month', 'value': month_names[peak_month-1] if 1<=peak_month<=12 else str(peak_month), 'icon': 'fa-sun'},
+                    {'label': 'Peak Revenue', 'value': f"${monthly.loc[peak_month,'sum']:,.0f}", 'icon': 'fa-arrow-up'},
+                    {'label': 'Slowest Month', 'value': month_names[low_month-1] if 1<=low_month<=12 else str(low_month), 'icon': 'fa-snowflake'},
+                    {'label': 'Seasonality Ratio', 'value': f"{monthly.loc[peak_month,'sum']/monthly.loc[low_month,'sum']:.1f}x" if monthly.loc[low_month,'sum'] > 0 else "N/A", 'icon': 'fa-exchange-alt'},
+                ],
+                'insights': [f"Average monthly revenue: ${monthly['sum'].mean():,.0f}", f"Total annual revenue: ${monthly['sum'].sum():,.0f}"],
+                'details': details, 'details_title': 'Monthly Breakdown',
+                'chart': {'labels': chart_labels, 'data': chart_data, 'chart_type': 'bar'},
+            })
+
+        # --- PEAK PERIODS (quarterly comparison) ---
+        elif analysis_id == 'peak_periods' and date_col and monetary_col:
+            import pandas as pd
+            df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+            df = df.dropna(subset=[date_col])
+            df['_quarter'] = df[date_col].dt.quarter
+            quarterly = df.groupby('_quarter')[monetary_col].agg(['sum','mean','count'])
+            q_names = {1: 'Q1 (Jan-Mar)', 2: 'Q2 (Apr-Jun)', 3: 'Q3 (Jul-Sep)', 4: 'Q4 (Oct-Dec)'}
+            best_q = quarterly['sum'].idxmax()
+            worst_q = quarterly['sum'].idxmin()
+            details = {q_names.get(q, f"Q{q}"): f"Revenue: ${row['sum']:,.0f} | Avg Order: ${row['mean']:,.0f} | Orders: {int(row['count']):,}" for q, row in quarterly.iterrows()}
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Peak Period (Quarterly) Analysis',
+                'kpis': [
+                    {'label': 'Best Quarter', 'value': q_names.get(best_q, f"Q{best_q}"), 'icon': 'fa-trophy'},
+                    {'label': 'Best Quarter Revenue', 'value': f"${quarterly.loc[best_q,'sum']:,.0f}", 'icon': 'fa-arrow-up'},
+                    {'label': 'Worst Quarter', 'value': q_names.get(worst_q, f"Q{worst_q}"), 'icon': 'fa-arrow-down'},
+                    {'label': 'Worst Quarter Revenue', 'value': f"${quarterly.loc[worst_q,'sum']:,.0f}", 'icon': 'fa-minus'},
+                ],
+                'details': details, 'details_title': 'Quarterly Breakdown',
+                'chart': {'labels': [q_names.get(q, f"Q{q}") for q in quarterly.index], 'data': quarterly['sum'].tolist(), 'chart_type': 'bar'},
+            })
+
+        # --- PEAK vs OFF-PEAK (weekday vs weekend) ---
+        elif analysis_id == 'peak_off_peak' and date_col and monetary_col:
+            import pandas as pd
+            df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+            df = df.dropna(subset=[date_col])
+            df['_is_weekend'] = df[date_col].dt.dayofweek >= 5
+            peak = df[~df['_is_weekend']][monetary_col]
+            offpeak = df[df['_is_weekend']][monetary_col]
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Peak vs Off-Peak Analysis (Weekday vs Weekend)',
+                'kpis': [
+                    {'label': 'Weekday Total', 'value': f"${peak.sum():,.0f}", 'icon': 'fa-briefcase'},
+                    {'label': 'Weekend Total', 'value': f"${offpeak.sum():,.0f}", 'icon': 'fa-umbrella-beach'},
+                    {'label': 'Weekday Avg Order', 'value': f"${peak.mean():,.2f}", 'icon': 'fa-chart-line'},
+                    {'label': 'Weekend Avg Order', 'value': f"${offpeak.mean():,.2f}", 'icon': 'fa-chart-bar'},
+                ],
+                'insights': [
+                    f"Weekday orders: {len(peak):,} | Weekend orders: {len(offpeak):,}",
+                    f"Weekday share: {peak.sum()/(peak.sum()+offpeak.sum())*100:.1f}%" if (peak.sum()+offpeak.sum()) > 0 else "",
+                    f"Weekend contributes {'more' if offpeak.mean() > peak.mean() else 'less'} per order on average",
+                ],
+            })
+
+        elif analysis_id in ['daily_patterns', 'weekly_performance', 'weekly_analysis'] and date_col and monetary_col:
+            import pandas as pd
+            df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+            df = df.dropna(subset=[date_col])
+            df['_dow'] = df[date_col].dt.day_name()
+            dow_order = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
+            weekly = df.groupby('_dow')[monetary_col].agg(['sum','mean','count'])
+            weekly = weekly.reindex([d for d in dow_order if d in weekly.index])
+            best_day = weekly['sum'].idxmax()
+            worst_day = weekly['sum'].idxmin()
+            details = {}
+            for day in weekly.index:
+                details[day] = f"Total: ${weekly.loc[day,'sum']:,.0f} | Avg: ${weekly.loc[day,'mean']:,.0f} | Count: {int(weekly.loc[day,'count']):,}"
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Weekly / Daily Pattern Analysis',
+                'kpis': [
+                    {'label': 'Best Day', 'value': best_day, 'icon': 'fa-trophy'},
+                    {'label': 'Best Day Revenue', 'value': f"${weekly.loc[best_day,'sum']:,.0f}", 'icon': 'fa-arrow-up'},
+                    {'label': 'Slowest Day', 'value': worst_day, 'icon': 'fa-arrow-down'},
+                    {'label': 'Days Analyzed', 'value': str(len(weekly)), 'icon': 'fa-calendar-week'},
+                ],
+                'details': details, 'details_title': 'Day-of-Week Breakdown',
+                'chart': {'labels': weekly.index.tolist(), 'data': weekly['sum'].tolist(), 'chart_type': 'bar'},
+            })
+
+        elif analysis_id == 'revenue_volatility' and monetary_col and date_col:
+            import pandas as pd
+            import numpy as np
+            df[date_col] = pd.to_datetime(df[date_col], errors='coerce')
+            df = df.dropna(subset=[date_col])
+            daily = df.groupby(df[date_col].dt.date)[monetary_col].sum()
+            mean_rev = float(daily.mean())
+            std_rev = float(daily.std())
+            cv = (std_rev / mean_rev * 100) if mean_rev != 0 else 0
+            max_rev = float(daily.max())
+            min_rev = float(daily.min())
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Revenue Volatility Analysis',
+                'kpis': [
+                    {'label': 'Daily Avg Revenue', 'value': f"${mean_rev:,.0f}", 'icon': 'fa-chart-line'},
+                    {'label': 'Std Deviation', 'value': f"${std_rev:,.0f}", 'icon': 'fa-wave-square'},
+                    {'label': 'Coeff. of Variation', 'value': f"{cv:.1f}%", 'icon': 'fa-percentage'},
+                    {'label': 'Max/Min Ratio', 'value': f"{max_rev/min_rev:.1f}x" if min_rev > 0 else "N/A", 'icon': 'fa-arrows-alt-v'},
+                ],
+                'insights': [
+                    f"Maximum daily revenue: ${max_rev:,.0f}",
+                    f"Minimum daily revenue: ${min_rev:,.0f}",
+                    f"Revenue range: ${max_rev - min_rev:,.0f}",
+                    f"{'High' if cv > 50 else 'Moderate' if cv > 25 else 'Low'} volatility detected (CV={cv:.1f}%)",
+                ],
+            })
+
+        # --- CUSTOMER / GEO ---
+        elif analysis_id in ['customer_geo', 'revenue_by_country', 'customer_distribution', 'market_concentration', 'geographic_customer_analysis'] and cat_col and monetary_col:
+            geo_col = cat_col
+            for c in semantics.get('categorical', []):
+                cl = c.lower()
+                if any(g in cl for g in ['country', 'city', 'state', 'region', 'geo', 'location']):
+                    geo_col = c
+                    break
+            by_geo = df.groupby(geo_col)[monetary_col].agg(['sum','mean','count']).nlargest(10, 'sum')
+            total_rev = float(df[monetary_col].sum())
+            return jsonify({'success': True, 'type': 'rich', 'title': f'Geographic Analysis by {geo_col}',
+                'kpis': [
+                    {'label': 'Top Region', 'value': str(by_geo.index[0]), 'icon': 'fa-map-marker-alt'},
+                    {'label': 'Top Region Revenue', 'value': f"${by_geo['sum'].iloc[0]:,.0f}", 'icon': 'fa-dollar-sign'},
+                    {'label': 'Unique Regions', 'value': str(df[geo_col].nunique()), 'icon': 'fa-globe'},
+                    {'label': 'Top Region Share', 'value': f"{by_geo['sum'].iloc[0]/total_rev*100:.1f}%", 'icon': 'fa-percentage'},
+                ],
+                'details': {str(k): f"${v:,.0f} ({v/total_rev*100:.1f}%)" for k, v in by_geo['sum'].items()},
+                'details_title': f'Revenue by {geo_col}',
+                'chart': {'labels': by_geo.index.astype(str).tolist(), 'data': by_geo['sum'].tolist(), 'chart_type': 'bar'},
+            })
+
+        # --- RFM ANALYSIS (frequency-based segmentation) ---
+        elif analysis_id == 'rfm_analysis' and cat_col and monetary_col:
+            import pandas as pd
+            cust_col = cat_col
+            for c in semantics.get('categorical', []):
+                if any(g in c.lower() for g in ['customer', 'client', 'user', 'member', 'id']):
+                    cust_col = c
+                    break
+            rfm = df.groupby(cust_col)[monetary_col].agg(['sum','mean','count'])
+            rfm.columns = ['Total_Spend', 'Avg_Spend', 'Frequency']
+            # Segment by frequency
+            high_freq = rfm[rfm['Frequency'] >= rfm['Frequency'].quantile(0.75)]
+            med_freq = rfm[(rfm['Frequency'] >= rfm['Frequency'].quantile(0.25)) & (rfm['Frequency'] < rfm['Frequency'].quantile(0.75))]
+            low_freq = rfm[rfm['Frequency'] < rfm['Frequency'].quantile(0.25)]
+            return jsonify({'success': True, 'type': 'rich', 'title': 'RFM Frequency Segmentation',
+                'kpis': [
+                    {'label': 'Total Customers', 'value': f"{len(rfm):,}", 'icon': 'fa-users'},
+                    {'label': 'High Frequency', 'value': f"{len(high_freq):,} ({len(high_freq)/len(rfm)*100:.0f}%)", 'icon': 'fa-bolt'},
+                    {'label': 'Medium Frequency', 'value': f"{len(med_freq):,} ({len(med_freq)/len(rfm)*100:.0f}%)", 'icon': 'fa-minus'},
+                    {'label': 'Low Frequency', 'value': f"{len(low_freq):,} ({len(low_freq)/len(rfm)*100:.0f}%)", 'icon': 'fa-moon'},
+                ],
+                'insights': [
+                    f"Avg orders/customer: {rfm['Frequency'].mean():.1f}",
+                    f"Max orders by one customer: {int(rfm['Frequency'].max())}",
+                    f"High-freq customers generate ${high_freq['Total_Spend'].sum():,.0f} total revenue",
+                ],
+                'details': {'High Frequency (top 25%)': f"{len(high_freq)} customers, ${high_freq['Total_Spend'].sum():,.0f} revenue",
+                    'Medium Frequency (25-75%)': f"{len(med_freq)} customers, ${med_freq['Total_Spend'].sum():,.0f} revenue",
+                    'Low Frequency (bottom 25%)': f"{len(low_freq)} customers, ${low_freq['Total_Spend'].sum():,.0f} revenue"},
+                'details_title': 'Frequency Segments',
+                'chart': {'labels': ['High Freq', 'Med Freq', 'Low Freq'], 'data': [len(high_freq), len(med_freq), len(low_freq)], 'chart_type': 'doughnut'},
+            })
+
+        # --- CUSTOMER LIFETIME VALUE ---
+        elif analysis_id in ['customer_lifetime_value', 'customer_clv'] and cat_col and monetary_col:
+            import pandas as pd
+            cust_col = cat_col
+            for c in semantics.get('categorical', []):
+                if any(g in c.lower() for g in ['customer', 'client', 'user', 'member', 'id']):
+                    cust_col = c
+                    break
+            clv = df.groupby(cust_col)[monetary_col].agg(['sum','mean','count'])
+            clv.columns = ['Total_Spend', 'Avg_Spend', 'Frequency']
+            top_customers = clv.nlargest(10, 'Total_Spend')
+            avg_clv = float(clv['Total_Spend'].mean())
+            median_clv = float(clv['Total_Spend'].median())
+            top10_pct_revenue = clv.nlargest(max(1,len(clv)//10), 'Total_Spend')['Total_Spend'].sum()
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Customer Lifetime Value (CLV)',
+                'kpis': [
+                    {'label': 'Unique Customers', 'value': f"{len(clv):,}", 'icon': 'fa-users'},
+                    {'label': 'Avg CLV', 'value': f"${avg_clv:,.0f}", 'icon': 'fa-gem'},
+                    {'label': 'Median CLV', 'value': f"${median_clv:,.0f}", 'icon': 'fa-balance-scale'},
+                    {'label': 'Top Customer', 'value': f"${top_customers['Total_Spend'].iloc[0]:,.0f}", 'icon': 'fa-crown'},
+                ],
+                'insights': [
+                    f"Top 10% contribute ${top10_pct_revenue:,.0f} ({top10_pct_revenue/clv['Total_Spend'].sum()*100:.1f}% of total)",
+                    f"Avg spend per order: ${clv['Avg_Spend'].mean():,.0f}",
+                    f"Avg orders per customer: {clv['Frequency'].mean():.1f}",
+                ],
+                'details': {str(k): f"Spend: ${v['Total_Spend']:,.0f} | Orders: {int(v['Frequency'])} | Avg: ${v['Avg_Spend']:,.0f}" for k, v in top_customers.iterrows()},
+                'details_title': 'Top 10 Highest-Value Customers',
+                'chart': {'labels': top_customers.index.astype(str).tolist()[:8], 'data': top_customers['Total_Spend'].tolist()[:8], 'chart_type': 'bar'},
+            })
+
+        # --- CROSS SELLING ---
+        elif analysis_id in ['cross_selling', 'cross_selling_opportunities'] and cat_col and monetary_col:
+            top_items = df.groupby(cat_col)[monetary_col].sum().nlargest(10)
+            avg_per = df.groupby(cat_col)[monetary_col].mean().loc[top_items.index]
+            return jsonify({'success': True, 'type': 'rich', 'title': f'Cross-Selling Opportunities ({cat_col})',
+                'kpis': [
+                    {'label': 'Top Item', 'value': str(top_items.index[0]), 'icon': 'fa-star'},
+                    {'label': 'Total Categories', 'value': str(df[cat_col].nunique()), 'icon': 'fa-tags'},
+                    {'label': 'Avg Revenue/Item', 'value': f"${avg_per.mean():,.0f}", 'icon': 'fa-calculator'},
+                    {'label': 'Revenue Concentration', 'value': f"{top_items.iloc[0]/top_items.sum()*100:.1f}% in top item", 'icon': 'fa-bullseye'},
+                ],
+                'details': {str(k): f"Total: ${v:,.0f} | Avg: ${avg_per.loc[k]:,.0f}" for k, v in top_items.items()},
+                'details_title': 'Top Items for Cross-Sell Pairing',
+                'chart': {'labels': top_items.index.astype(str).tolist(), 'data': top_items.values.tolist(), 'chart_type': 'bar'},
+            })
+
+        # --- EXPLORATORY DATA ANALYSIS (EDA) fallback in dynamic-run ---
+        elif analysis_id == 'missing_data_analysis':
+            missing = df.isnull().sum()
+            total = len(df)
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Missing Data Analysis',
+                'kpis': [
+                    {'label': 'Total Rows', 'value': f"{total:,}", 'icon': 'fa-database'},
+                    {'label': 'Total Columns', 'value': str(len(df.columns)), 'icon': 'fa-columns'},
+                    {'label': 'Columns with Missing', 'value': str(int((missing > 0).sum())), 'icon': 'fa-exclamation'},
+                    {'label': 'Overall Missing %', 'value': f"{missing.sum()/(total*len(df.columns))*100:.2f}%", 'icon': 'fa-percentage'},
+                ],
+                'details': {col: f"{int(cnt)} missing ({cnt/total*100:.1f}%)" for col, cnt in missing.items() if cnt > 0},
+                'details_title': 'Missing Values by Column',
+            })
+        elif analysis_id == 'data_overview':
+            stats = df.describe().round(2)
+            return jsonify({'success': True, 'type': 'rich', 'title': 'Data Overview',
+                'kpis': [
+                    {'label': 'Total Rows', 'value': f"{len(df):,}", 'icon': 'fa-database'},
+                    {'label': 'Total Columns', 'value': str(len(df.columns)), 'icon': 'fa-columns'},
+                    {'label': 'Numeric Columns', 'value': str(len(df.select_dtypes(include='number').columns)), 'icon': 'fa-hashtag'},
+                    {'label': 'Memory Usage', 'value': f"{df.memory_usage(deep=True).sum()/1024/1024:.1f} MB", 'icon': 'fa-memory'},
+                ],
+                'details': {col: f"Type: {str(df[col].dtype)} | Unique: {df[col].nunique()} | Missing: {df[col].isnull().sum()}" for col in df.columns[:15]},
+                'details_title': 'Column Summary',
+            })
+        else:
+            # Generic fallback — still return rich format
+            if cat_col and num_col:
+                top = df.groupby(cat_col)[num_col].agg(['sum','mean','count']).nlargest(10, 'sum')
+                return jsonify({'success': True, 'type': 'rich', 'title': f'{analysis_id.replace("_"," ").title()} Analysis',
+                    'kpis': [
+                        {'label': 'Records Analyzed', 'value': f"{len(df):,}", 'icon': 'fa-database'},
+                        {'label': f'Top {cat_col}', 'value': str(top.index[0]), 'icon': 'fa-trophy'},
+                        {'label': 'Categories', 'value': str(df[cat_col].nunique()), 'icon': 'fa-tags'},
+                        {'label': f'Avg {num_col}', 'value': f"{df[num_col].mean():,.2f}", 'icon': 'fa-calculator'},
+                    ],
+                    'details': {str(k): f"Sum: {v['sum']:,.0f} | Avg: {v['mean']:,.2f} | Count: {int(v['count'])}" for k, v in top.iterrows()},
+                    'details_title': f'Top 10 by {cat_col}',
+                    'chart': {'labels': top.index.astype(str).tolist(), 'data': top['sum'].tolist(), 'chart_type': 'bar'},
+                })
+            elif num_col:
+                import numpy as np
+                stats = df[num_col].describe()
+                return jsonify({'success': True, 'type': 'rich', 'title': f'{analysis_id.replace("_"," ").title()} Analysis',
+                    'kpis': [
+                        {'label': 'Mean', 'value': f"{stats['mean']:,.2f}", 'icon': 'fa-calculator'},
+                        {'label': 'Median', 'value': f"{stats['50%']:,.2f}", 'icon': 'fa-balance-scale'},
+                        {'label': 'Std Dev', 'value': f"{stats['std']:,.2f}", 'icon': 'fa-chart-area'},
+                        {'label': 'Range', 'value': f"{stats['min']:,.2f} - {stats['max']:,.2f}", 'icon': 'fa-arrows-alt-h'},
+                    ],
+                })
+            else:
+                return jsonify({'error': f'Insufficient data types for {analysis_id}'}), 400
+
+    except Exception as e:
+        import traceback
+        print(traceback.format_exc())
         return jsonify({'error': str(e)}), 500
